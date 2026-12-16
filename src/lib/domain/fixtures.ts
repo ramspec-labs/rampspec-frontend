@@ -1,7 +1,31 @@
-import type { Finding, Project, Report, Suite, Target } from "./types";
+import type { Finding, Project, Report, Suite, Target, OwnershipChallenge, OwnershipChallengeHistory } from "./types";
 import type { ReportVersionMetadata } from "@/lib/reports/types";
 export const projects: Project[] = [{ id: "prj-1", name: "Acme Checkout", slug: "acme-checkout", environment: "production", targetCount: 3, lastRun: "18 minutes ago", readiness: "ready" }, { id: "prj-2", name: "Acme Wallet", slug: "acme-wallet", environment: "sandbox", targetCount: 2, lastRun: "Yesterday", readiness: "attention" }];
 export const targets: Target[] = [{ id: "tgt-1", projectId: "prj-1", name: "Checkout web", url: "https://checkout.acme.test", kind: "web", ownership: "verified", status: "active" }, { id: "tgt-2", projectId: "prj-1", name: "Checkout API", url: "https://api.acme.test", kind: "api", ownership: "pending", status: "active" }, { id: "tgt-3", projectId: "prj-2", name: "Wallet sandbox", url: "https://wallet.acme.test", kind: "web", ownership: "failed", status: "paused" }];
+export const ownershipChallengeHistory: OwnershipChallengeHistory[] = [
+  {
+    targetId: "tgt-1",
+    challenges: [
+      { id: "ch-1-001", targetId: "tgt-1", status: "pending", timestamp: "2026-09-10T14:00:00Z", transitionReason: "Challenge initiated" },
+      { id: "ch-1-002", targetId: "tgt-1", status: "verified", timestamp: "2026-09-10T14:15:00Z", transitionReason: "Ownership proof validated" },
+    ],
+  },
+  {
+    targetId: "tgt-2",
+    challenges: [
+      { id: "ch-2-001", targetId: "tgt-2", status: "pending", timestamp: "2026-09-10T13:00:00Z", transitionReason: "Challenge initiated" },
+      { id: "ch-2-002", targetId: "tgt-2", status: "failed", timestamp: "2026-09-10T13:30:00Z", transitionReason: "Proof validation failed" },
+      { id: "ch-2-003", targetId: "tgt-2", status: "pending", timestamp: "2026-09-10T14:00:00Z", transitionReason: "Retry initiated" },
+    ],
+  },
+  {
+    targetId: "tgt-3",
+    challenges: [
+      { id: "ch-3-001", targetId: "tgt-3", status: "pending", timestamp: "2026-09-05T10:00:00Z", transitionReason: "Challenge initiated" },
+      { id: "ch-3-002", targetId: "tgt-3", status: "failed", timestamp: "2026-09-05T10:45:00Z", transitionReason: "Proof validation failed" },
+    ],
+  },
+];
 export const suites: Suite[] = [{ id: "suite-smoke", name: "Checkout smoke", description: "Critical purchase and refund paths", risk: "medium", testCount: 18 }, { id: "suite-identity", name: "Identity handoff", description: "Authentication and account recovery controls", risk: "high", testCount: 12 }, { id: "suite-wallet", name: "Wallet recovery", description: "Balance, withdrawal, and recovery paths", risk: "high", testCount: 21 }];
 export const findings: Finding[] = [{ id: "f-101", title: "Refund webhook retries are not bounded", severity: "high", status: "open", evidenceCount: 4 }, { id: "f-102", title: "Ownership header missing on API target", severity: "medium", status: "open", evidenceCount: 2 }, { id: "f-103", title: "Recovery email copy approved", severity: "low", status: "resolved", evidenceCount: 1 }];
 export const reportVersionMetadata: Record<string, ReportVersionMetadata> = {

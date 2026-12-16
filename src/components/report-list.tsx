@@ -1,21 +1,24 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { CheckCircle2, XCircle } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 import type { Report } from "@/lib/domain/types";
 import type { Page } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { StatusBadge } from "./ui/status-badge";
 import { PaginationControls } from "./ui/pagination-controls";
+import { EmptyState, ErrorState, LoadingState, DeniedState } from "./feedback-state";
 
 export interface ReportListProps {
   initialData: Page<Report>;
   onFetchPage: (cursor?: string) => Promise<Page<Report>>;
+  onCreateRun?: () => void;
 }
 
-export function ReportList({ initialData, onFetchPage }: ReportListProps) {
+export function ReportList({ initialData, onFetchPage, onCreateRun }: ReportListProps) {
   const [data, setData] = useState(initialData);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ type: "error" | "unauthorized"; message: string } | null>(null);
   const [cursorHistory, setCursorHistory] = useState<(string | undefined)[]>([undefined]);
 
   const currentIndex = cursorHistory.length - 1;
@@ -30,7 +33,7 @@ export function ReportList({ initialData, onFetchPage }: ReportListProps) {
       const nextData = await onFetchPage(data.meta.nextCursor);
 
       if (nextData.data.length === 0) {
-        setError("Empty page received");
+        setError({ type: "error", message: "Empty page received" });
         setIsLoading(false);
         return;
       }
@@ -38,8 +41,12 @@ export function ReportList({ initialData, onFetchPage }: ReportListProps) {
       setData(nextData);
       setCursorHistory([...cursorHistory, data.meta.nextCursor]);
     } catch (err) {
-      const apiError = err instanceof Error ? err.message : "Failed to fetch next page";
-      setError(apiError);
+      if (err instanceof ApiError && err.problem.status === 403) {
+        setError({ type: "unauthorized", message: "You don't have permission to view these reports" });
+      } else {
+        const apiError = err instanceof Error ? err.message : "Failed to fetch next page";
+        setError({ type: "error", message: apiError });
+      }
     } finally {
       setIsLoading(false);
     }
@@ -58,8 +65,12 @@ export function ReportList({ initialData, onFetchPage }: ReportListProps) {
       setData(prevData);
       setCursorHistory(cursorHistory.slice(0, currentIndex));
     } catch (err) {
-      const apiError = err instanceof Error ? err.message : "Failed to fetch previous page";
-      setError(apiError);
+      if (err instanceof ApiError && err.problem.status === 403) {
+        setError({ type: "unauthorized", message: "You don't have permission to view these reports" });
+      } else {
+        const apiError = err instanceof Error ? err.message : "Failed to fetch previous page";
+        setError({ type: "error", message: apiError });
+      }
     } finally {
       setIsLoading(false);
     }
@@ -68,31 +79,61 @@ export function ReportList({ initialData, onFetchPage }: ReportListProps) {
   const hasPrevious = currentIndex > 0;
   const hasNext = data.meta.hasMore;
 
-  if (data.data.length === 0 && !error) {
+  // Show loading state
+  if (isLoading && data.data.length === 0) {
+    return <LoadingState />;
+  }
+
+  // Show unauthorized state
+  if (error?.type === "unauthorized" && data.data.length === 0) {
     return (
-      <div className="rounded-lg border border-line bg-surface p-8 text-center">
-        <p className="text-sm text-muted">No reports available</p>
-      </div>
+      <DeniedState
+        title="Access restricted"
+        description="You don't have permission to view reports. Contact your organization administrator if you believe this is incorrect."
+      />
+    );
+  }
+
+  // Show error state
+  if (error?.type === "error" && data.data.length === 0) {
+    return (
+      <ErrorState
+        title="Failed to load reports"
+        description={error.message}
+      />
+    );
+  }
+
+  // Show empty state
+  if (data.data.length === 0 && !isLoading && !error) {
+    return (
+      <EmptyState
+        title="No reports yet"
+        description="Create a run to generate your first verification report."
+        action={
+          onCreateRun && (
+            <button
+              onClick={onCreateRun}
+              className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent/90"
+            >
+              Create run
+            </button>
+          )
+        }
+      />
     );
   }
 
   return (
     <div className="space-y-6">
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-4">
+      {error && data.data.length > 0 && (
+        <div className="rounded-lg border border-orange-200 bg-orange-50 p-4">
           <div className="flex gap-3">
-            <XCircle className="text-red-600" size={20} />
             <div>
-              <p className="text-sm font-semibold text-red-600">Error loading reports</p>
-              <p className="mt-1 text-sm text-red-600">{error}</p>
+              <p className="text-sm font-semibold text-orange-900">Warning</p>
+              <p className="mt-1 text-sm text-orange-800">{error.message}</p>
             </div>
           </div>
-        </div>
-      )}
-
-      {isLoading && (
-        <div className="rounded-lg border border-line bg-surface p-8 text-center">
-          <p className="text-sm text-muted">Loading reports...</p>
         </div>
       )}
 

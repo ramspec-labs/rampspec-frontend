@@ -3,9 +3,11 @@
 import { AppShell } from "@/components/app-shell";
 import { ReportList } from "@/components/report-list";
 import { reports } from "@/lib/domain/fixtures";
+import type { Page } from "@/lib/api";
+import type { Report } from "@/lib/domain/types";
 
 export default function ReportsPage() {
-  const initialPage = {
+  const initialPage: Page<Report> = {
     data: reports.slice(0, 1),
     meta: {
       nextCursor: "REP-2040",
@@ -13,7 +15,7 @@ export default function ReportsPage() {
     },
   };
 
-  const handleFetchPage = async (cursor?: string) => {
+  const handleFetchPage = async (cursor?: string): Promise<Page<Report>> => {
     // In a real app, this would call the API
     // For now, simulate pagination with fixtures
     if (!cursor) {
