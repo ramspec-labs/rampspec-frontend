@@ -92,10 +92,12 @@ export default function RunPage({ params }: { params: { runId: string } }) {
     runStatus === "completed"
       ? "success"
       : runStatus === "failed"
-        ? "error"
+        ? "danger"
         : status === "connected"
           ? "info"
           : "warning";
+
+  const isLoadingStream = status === "loading" || status === "error" || status === "unauthorized";
 
   return (
     <AppShell title={`Run ${runId}`} description="Live backend event timeline.">
@@ -104,7 +106,7 @@ export default function RunPage({ params }: { params: { runId: string } }) {
           <p className="text-sm text-muted">Current status</p>
           <p className="mt-1 text-lg font-bold">{statusLabel}</p>
         </div>
-        <StatusBadge status={statusBadgeType}>
+        <StatusBadge status={statusBadgeType} isLoading={status === "loading"}>
           {status === "loading"
             ? "Loading..."
             : status === "connected"
