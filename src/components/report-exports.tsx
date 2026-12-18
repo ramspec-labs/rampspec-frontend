@@ -3,6 +3,10 @@
 import { useEffect, useState } from "react";
 import { Download, FileJson, Table2, AlertCircle, CheckCircle, Clock } from "lucide-react";
 import { verifyReportSignature, isValidDigest } from "@/lib/reports/signature";
+import {
+  assessVerificationFreshness,
+  type VerificationFreshness,
+} from "@/lib/reports/verification";
 
 export type IntegrityState = "pending" | "verified" | "rejected" | "loading" | "error";
 
@@ -11,13 +15,61 @@ interface ReportData {
   signer?: string;
 }
 
+
+export function VerificationFreshnessWarning({
+  freshness,
+}: {
+  freshness: VerificationFreshness;
+}) {
+  if (freshness.state === "fresh") return null;
+  const hours = Math.round(freshness.freshnessWindowMs / 3600000);
+  return (
+    <div
+      role="alert"
+      className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+    >
+      <AlertCircle size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
+      <span>
+        {freshness.state === "stale" ? (
+          <>
+            <strong>Verification may be stale.</strong> This report was last
+            verified{" "}
+            <time dateTime={freshness.verifiedAt?.toISOString()}>
+              {freshness.verifiedAt?.toUTCString()}
+            </time>
+            , more than {hours} hours ago. Re-verify before relying on it as
+            current.
+          </>
+        ) : (
+          <>
+            <strong>Verification time unavailable.</strong> The last
+            verification time is missing or invalid, so this report cannot be
+            shown as currently verified. Re-verify before relying on it.
+          </>
+        )}
+      </span>
+    </div>
+  );
+}
+
 export function ReportExports({
   reportId,
   integrityState = "verified",
+  verifiedAt,
+  now,
+  freshnessWindowMs,
 }: {
   reportId: string;
   integrityState?: IntegrityState;
+  /** Backend verification timestamp; when provided, staleness is warned on. */
+  verifiedAt?: string | null;
+  now?: Date | number;
+  freshnessWindowMs?: number;
 }) {
+  const freshness =
+    verifiedAt === undefined
+      ? null
+      : assessVerificationFreshness(verifiedAt, now, freshnessWindowMs);
   const [verificationState, setVerificationState] = useState<IntegrityState>(integrityState);
   const [error, setError] = useState<string | null>(null);
   const [reportData, setReportData] = useState<ReportData | null>(null);
@@ -127,6 +179,7 @@ export function ReportExports({
 
   return (
     <div className="space-y-3">
+      {freshness && <VerificationFreshnessWarning freshness={freshness} />}
       <div className="flex flex-wrap gap-2">
         <button
           className={jsonButtonClasses}
