@@ -1,3 +1,42 @@
 import { AppShell } from "@/components/app-shell";
 import { EvidenceControls } from "@/components/evidence-controls";
-export default function EvidencePage() { return <AppShell title="Evidence" description="Inspect immutable artifacts attached to backend verification runs."><EvidenceControls /><div className="mt-5 rounded-lg border border-line bg-surface p-5 shadow-panel"><p className="text-sm text-muted">12 artifacts in the current run</p><ul className="mt-4 divide-y divide-line">{["request-001.json", "response-001.json", "checkout-screen.png"].map((item) => <li key={item} className="flex items-center justify-between py-3 text-sm"><code>{item}</code><span className="text-xs text-muted">Sealed · 10:44 UTC</span></li>)}</ul></div></AppShell>; }
+import { buildEvidenceReceipt } from "@/lib/evidence/receipt";
+
+const artifacts = [
+  { id: "ev-request-001", name: "request-001.json", kind: "request", sealedAt: "2026-12-18T10:44:00Z" },
+  { id: "ev-response-001", name: "response-001.json", kind: "response", sealedAt: "2026-12-18T10:44:00Z" },
+  { id: "ev-screenshot-001", name: "checkout-screen.png", kind: "screenshot", sealedAt: "2026-12-18T10:44:00Z" },
+];
+
+export default function EvidencePage() {
+  const built = buildEvidenceReceipt({
+    runId: "RUN-1204",
+    generatedAt: "2026-12-18T10:45:00Z",
+    artifacts,
+  });
+  return (
+    <AppShell
+      title="Evidence"
+      description="Inspect immutable artifacts attached to backend verification runs."
+    >
+      <EvidenceControls
+        receipt={built.ok ? built.receipt : null}
+        receiptState={built.ok ? "ready" : "error"}
+      />
+      <div className="mt-5 rounded-lg border border-line bg-surface p-5 shadow-panel">
+        <p className="text-sm text-muted">12 artifacts in the current run</p>
+        <ul className="mt-4 divide-y divide-line">
+          {artifacts.map((artifact) => (
+            <li
+              key={artifact.id}
+              className="flex items-center justify-between py-3 text-sm"
+            >
+              <code>{artifact.name}</code>
+              <span className="text-xs text-muted">Sealed · 10:44 UTC</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </AppShell>
+  );
+}
