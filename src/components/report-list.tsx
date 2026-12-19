@@ -107,7 +107,7 @@ export function ReportList({ initialData, onFetchPage }: ReportListProps) {
                 <p className="text-sm text-muted">Report {report.id}</p>
                 <h2 className="mt-1 text-2xl font-bold">{report.title}</h2>
                 <p className="mt-2 text-sm text-muted">
-                  Generated {report.generated} · run {report.runId}
+                  Generated {report.generated} · run <span className="identifier">{report.runId}</span>
                 </p>
               </div>
               {report.signed && (
