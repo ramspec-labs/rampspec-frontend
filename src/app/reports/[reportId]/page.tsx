@@ -63,7 +63,7 @@ export default async function ReportDetailPage({
       <div className="mt-6 rounded-lg border border-line bg-surface p-6 shadow-panel">
         <div className="flex items-center justify-between">
           <h2 className="font-semibold">Export report</h2>
-          <ReportExports reportId={reportId} integrityState={integrityState} />
+          <ReportExports reportId={reportId} integrityState={integrityState} verifiedAt={metadata.verifiedAt ?? null} />
         </div>
       </div>
       <div className="mt-6">
