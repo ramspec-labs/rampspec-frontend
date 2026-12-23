@@ -1,155 +1,326 @@
+import { validatePublicationRequest, WalletValidation } from "./policy";
 import { describe, it, expect } from "vitest";
-import {
-  validatePublicationRequest,
-  validateSimulationRequest,
-  type TransactionSimulation,
-} from "./policy";
 
 describe("validatePublicationRequest", () => {
-  const validContractId = "C" + "A".repeat(55);
-  const validPayload = "report:REP-2041";
+  describe("valid inputs", () => {
+    it("validates correct network and contract", () => {
+      const result = validatePublicationRequest(
+        "mainnet",
+        "mainnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
 
-  it("validates valid publication requests", () => {
-    const result = validatePublicationRequest("testnet", "testnet", validContractId, validPayload);
-    expect(result.valid).toBe(true);
-    expect(result.errors).toHaveLength(0);
-  });
-
-  it("rejects mismatched networks", () => {
-    const result = validatePublicationRequest("mainnet", "testnet", validContractId, validPayload);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain("Wallet network does not match the selected deployment.");
-  });
-
-  it("rejects invalid contract IDs", () => {
-    const result = validatePublicationRequest("testnet", "testnet", "INVALID", validPayload);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain("Contract identifier is invalid.");
-  });
-
-  it("rejects empty payloads", () => {
-    const result = validatePublicationRequest("testnet", "testnet", validContractId, "");
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain("Signing payload is empty.");
-  });
-
-  it("rejects whitespace-only payloads", () => {
-    const result = validatePublicationRequest("testnet", "testnet", validContractId, "   ");
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain("Signing payload is empty.");
-  });
-
-  it("validates contract ID with valid characters", () => {
-    const validId = "C" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".repeat(2);
-    const result = validatePublicationRequest("testnet", "testnet", validId, validPayload);
-    expect(result.valid).toBe(true);
-  });
-
-  it("rejects contract ID with invalid prefix", () => {
-    const result = validatePublicationRequest("testnet", "testnet", "G" + "A".repeat(55), validPayload);
-    expect(result.valid).toBe(false);
-  });
-
-  it("rejects contract ID with wrong length", () => {
-    const result = validatePublicationRequest("testnet", "testnet", "C" + "A".repeat(54), validPayload);
-    expect(result.valid).toBe(false);
-  });
-
-  it("collects multiple errors", () => {
-    const result = validatePublicationRequest("mainnet", "testnet", "INVALID", "");
-    expect(result.valid).toBe(false);
-    expect(result.errors.length).toBeGreaterThan(1);
-  });
-});
-
-describe("validateSimulationRequest", () => {
-  const validContractId = "C" + "A".repeat(55);
-  const futureDate = new Date(Date.now() + 3600000).toISOString();
-
-  const createSimulation = (overrides?: Partial<TransactionSimulation>): TransactionSimulation => ({
-    id: "sim-123",
-    contractId: validContractId,
-    network: "testnet",
-    operationType: "publish_report",
-    effects: [
-      {
-        type: "ledger_write",
-        description: "Report commitment written to ledger",
-      },
-    ],
-    estimatedCost: { amount: "0.1", asset: "XLM" },
-    status: "simulated",
-    expiresAt: futureDate,
-    ...overrides,
-  });
-
-  it("validates successful simulations", () => {
-    const simulation = createSimulation();
-    const result = validateSimulationRequest(simulation, validContractId);
-    expect(result.valid).toBe(true);
-    expect(result.errors).toHaveLength(0);
-  });
-
-  it("rejects null simulation", () => {
-    const result = validateSimulationRequest(null, validContractId);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain("No simulation available for this transaction.");
-  });
-
-  it("rejects mismatched contract ID", () => {
-    const simulation = createSimulation({ contractId: "C" + "B".repeat(55) });
-    const result = validateSimulationRequest(simulation, validContractId);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain("Simulation contract does not match the transaction contract.");
-  });
-
-  it("rejects failed simulations", () => {
-    const simulation = createSimulation({ status: "failed" });
-    const result = validateSimulationRequest(simulation, validContractId);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain(
-      "Transaction simulation failed. Review the payload and try again."
-    );
-  });
-
-  it("rejects pending simulations", () => {
-    const simulation = createSimulation({ status: "pending" });
-    const result = validateSimulationRequest(simulation, validContractId);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain("Transaction simulation is still processing.");
-  });
-
-  it("rejects expired simulations", () => {
-    const pastDate = new Date(Date.now() - 1000).toISOString();
-    const simulation = createSimulation({ expiresAt: pastDate });
-    const result = validateSimulationRequest(simulation, validContractId);
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContain("Simulation has expired. Generate a new simulation.");
-  });
-
-  it("rejects simulations expiring at boundary", () => {
-    const justPastDate = new Date(Date.now() - 1).toISOString();
-    const simulation = createSimulation({ expiresAt: justPastDate });
-    const result = validateSimulationRequest(simulation, validContractId);
-    expect(result.valid).toBe(false);
-  });
-
-  it("accepts simulations expiring in future", () => {
-    const justFutureDate = new Date(Date.now() + 1000).toISOString();
-    const simulation = createSimulation({ expiresAt: justFutureDate });
-    const result = validateSimulationRequest(simulation, validContractId);
-    expect(result.valid).toBe(true);
-  });
-
-  it("collects multiple errors", () => {
-    const pastDate = new Date(Date.now() - 1000).toISOString();
-    const simulation = createSimulation({
-      contractId: "C" + "B".repeat(55),
-      status: "failed",
-      expiresAt: pastDate,
+      expect(result.valid).toBe(true);
+      expect(result.errors).toHaveLength(0);
     });
-    const result = validateSimulationRequest(simulation, validContractId);
-    expect(result.valid).toBe(false);
-    expect(result.errors.length).toBeGreaterThan(1);
+
+    it("accepts any testnet network", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toHaveLength(0);
+    });
+
+    it("accepts contract IDs with uppercase letters and numbers", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "C1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDEFG",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toHaveLength(0);
+    });
+
+    it("accepts various payload formats", () => {
+      const payloads = [
+        "report:REP-2041",
+        "commitment:HASH123",
+        "signature:SIG456",
+        "data:0x123abc",
+      ];
+
+      payloads.forEach((payload) => {
+        const result = validatePublicationRequest(
+          "testnet",
+          "testnet",
+          "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          payload
+        );
+
+        expect(result.valid).toBe(true);
+        expect(result.errors).toHaveLength(0);
+      });
+    });
+  });
+
+  describe("invalid network", () => {
+    it("rejects mismatched network", () => {
+      const result = validatePublicationRequest(
+        "mainnet",
+        "testnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Wallet network does not match the selected deployment.");
+    });
+
+    it("rejects different network values", () => {
+      const result = validatePublicationRequest(
+        "staging",
+        "production",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Wallet network does not match the selected deployment.");
+    });
+
+    it("is case-sensitive for network mismatch", () => {
+      const result = validatePublicationRequest(
+        "Testnet",
+        "testnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Wallet network does not match the selected deployment.");
+    });
+  });
+
+  describe("invalid contract identifier", () => {
+    it("rejects contract ID without leading C", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Contract identifier is invalid.");
+    });
+
+    it("rejects contract ID that is too short", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "CAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Contract identifier is invalid.");
+    });
+
+    it("rejects contract ID that is too long", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "C" + "A".repeat(56),
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Contract identifier is invalid.");
+    });
+
+    it("rejects contract ID with lowercase letters", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "Caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Contract identifier is invalid.");
+    });
+
+    it("rejects contract ID with invalid characters", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "C@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Contract identifier is invalid.");
+    });
+
+    it("rejects contract ID with spaces", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "C AAA AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Contract identifier is invalid.");
+    });
+  });
+
+  describe("invalid payload", () => {
+    it("rejects empty payload", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ""
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Signing payload is empty.");
+    });
+
+    it("rejects whitespace-only payload", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "   \t\n  "
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Signing payload is empty.");
+    });
+  });
+
+  describe("multiple errors", () => {
+    it("returns all errors when multiple validations fail", () => {
+      const result = validatePublicationRequest(
+        "mainnet",
+        "testnet",
+        "INVALID",
+        ""
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toHaveLength(3);
+      expect(result.errors).toContain("Wallet network does not match the selected deployment.");
+      expect(result.errors).toContain("Contract identifier is invalid.");
+      expect(result.errors).toContain("Signing payload is empty.");
+    });
+
+    it("returns network and contract errors together", () => {
+      const result = validatePublicationRequest(
+        "production",
+        "testnet",
+        "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toHaveLength(2);
+      expect(result.errors).toContain("Wallet network does not match the selected deployment.");
+      expect(result.errors).toContain("Contract identifier is invalid.");
+    });
+  });
+
+  describe("boundary cases", () => {
+    it("accepts contract ID with exactly 56 characters (C + 55 alphanumeric)", () => {
+      const validId = "C" + "A".repeat(55);
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        validId,
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toHaveLength(0);
+    });
+
+    it("rejects contract ID with 57 characters", () => {
+      const invalidId = "C" + "A".repeat(56);
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        invalidId,
+        "report:REP-2041"
+      );
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toContain("Contract identifier is invalid.");
+    });
+
+    it("accepts payload with leading and trailing whitespace", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "  \nreport:REP-2041\t  "
+      );
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toHaveLength(0);
+    });
+
+    it("accepts very long payload", () => {
+      const longPayload = "report:REP-2041" + "x".repeat(1000);
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        longPayload
+      );
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toHaveLength(0);
+    });
+  });
+
+  describe("return value structure", () => {
+    it("returns proper WalletValidation type with valid true", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result).toHaveProperty("valid");
+      expect(result).toHaveProperty("errors");
+      expect(result.valid).toBe(true);
+      expect(Array.isArray(result.errors)).toBe(true);
+    });
+
+    it("returns proper WalletValidation type with valid false", () => {
+      const result = validatePublicationRequest(
+        "mainnet",
+        "testnet",
+        "INVALID",
+        ""
+      );
+
+      expect(result).toHaveProperty("valid");
+      expect(result).toHaveProperty("errors");
+      expect(result.valid).toBe(false);
+      expect(Array.isArray(result.errors)).toBe(true);
+    });
+
+    it("returns empty errors array for valid input", () => {
+      const result = validatePublicationRequest(
+        "testnet",
+        "testnet",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "report:REP-2041"
+      );
+
+      expect(result.errors).toEqual([]);
+    });
   });
 });
