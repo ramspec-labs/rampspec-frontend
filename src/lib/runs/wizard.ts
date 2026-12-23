@@ -1,4 +1,5 @@
 import { suites, targets } from "@/lib/domain/fixtures";
+import { RUN_DRAFT_CACHE_PREFIX } from "@/lib/org/tenant-cache";
 
 export const REFERENCE_ORGANIZATION = "organization_00000000-0000-4000-8000-000000000001";
 export const FIXTURES = ["sanitized-checkout", "empty-wallet", "recovery-account"] as const;
@@ -7,7 +8,7 @@ export type WizardDraft = WizardValues & { id: string; organizationId: string; e
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const TTL = 24 * 60 * 60 * 1000;
 export function isDraftId(id: string) { return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id); }
-export function draftKey(organizationId: string, id: string) { return `rampspec.run-draft.${encodeURIComponent(organizationId)}.${id}`; }
+export function draftKey(organizationId: string, id: string) { return `${RUN_DRAFT_CACHE_PREFIX}${encodeURIComponent(organizationId)}.${id}`; }
 export function createWizardDraft(organizationId: string, id = crypto.randomUUID(), now = Date.now()): WizardDraft {
   return { id, organizationId, targetId: targets[0].id, suiteId: suites[0].id, fixture: FIXTURES[0], timeout: "120", expiresAt: now + TTL };
 }

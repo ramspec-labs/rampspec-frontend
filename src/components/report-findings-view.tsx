@@ -6,6 +6,7 @@ import type { Finding } from "@/lib/domain/types";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { FindingsFilter } from "@/components/findings-filter";
 import { filterFindings, parseFilterParams, type FilterState } from "@/lib/reports/filters";
+import { findingAnchorId, findingHref } from "@/lib/reports/finding-links";
 
 type ReportFindingsViewProps = {
   reportId: string;
@@ -89,18 +90,36 @@ export function ReportFindingsView({ reportId, findings }: ReportFindingsViewPro
           <p className="mt-4 text-sm text-muted">No findings match the selected filters.</p>
         ) : (
           <ul className="mt-4 divide-y divide-line">
-            {filteredFindings.map((finding) => (
+            {filteredFindings.map((finding, index) => {
+              // Duplicate ids cannot produce a stable deep link; only the
+              // first occurrence is linked and anchored.
+              const isDuplicate =
+                filteredFindings.findIndex((entry) => entry.id === finding.id) !==
+                index;
+              const href = isDuplicate
+                ? null
+                : findingHref(reportId, finding.id);
+              const anchorId = isDuplicate
+                ? undefined
+                : (findingAnchorId(finding.id) ?? undefined);
+              return (
               <li
-                key={finding.id}
-                className="flex items-center justify-between gap-4 py-3"
+                key={`${finding.id}-${index}`}
+                id={anchorId}
+                className="flex scroll-mt-6 items-center justify-between gap-4 py-3"
               >
                 <div>
-                  <a
-                    href={`/reports/${reportId}/findings/${finding.id}`}
-                    className="font-medium text-accent hover:underline"
-                  >
-                    {finding.title}
-                  </a>
+                  {href ? (
+                    <a
+                      href={href}
+                      aria-label={`Open finding ${finding.id}: ${finding.title}`}
+                      className="font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      {finding.title}
+                    </a>
+                  ) : (
+                    <span className="font-medium">{finding.title}</span>
+                  )}
                   <div className="mt-1 flex gap-3 text-xs text-muted">
                     <span>{finding.evidenceCount} evidence items</span>
                     <span>•</span>
@@ -113,7 +132,8 @@ export function ReportFindingsView({ reportId, findings }: ReportFindingsViewPro
                   </StatusBadge>
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </div>

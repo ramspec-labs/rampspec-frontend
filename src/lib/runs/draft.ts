@@ -1,4 +1,5 @@
 import type { Organization } from "@/lib/org/types";
+import { LEGACY_RUN_DRAFT_KEY } from "@/lib/org/tenant-cache";
 
 export type RunDraft = {
   target?: string;
@@ -8,7 +9,7 @@ export type RunDraft = {
   organizationId?: string;
 };
 
-const STORAGE_KEY = "rampspec:run-draft";
+const STORAGE_KEY = LEGACY_RUN_DRAFT_KEY;
 
 /**
  * Saves a run draft to session storage, scoped to the current organization.

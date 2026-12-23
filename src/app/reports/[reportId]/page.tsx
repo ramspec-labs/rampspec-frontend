@@ -2,11 +2,12 @@
 
 import { AppShell } from "@/components/app-shell";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { findings, reportVersionMetadata } from "@/lib/domain/fixtures";
+import { findings, reportSigningKeyMetadata, reportVersionMetadata } from "@/lib/domain/fixtures";
 import { ReportCoverage } from "@/components/report-coverage";
 import { ReportBaseline } from "@/components/report-baseline";
 import { ReportExports, type IntegrityState } from "@/components/report-exports";
 import { ReportFindingsView } from "@/components/report-findings-view";
+import { ReportSigningKey } from "@/components/report-signing-key";
 import { StaleReportIndicator } from "@/components/stale-report-indicator";
 import { checkVersionCompatibility } from "@/lib/reports/compatibility";
 
@@ -64,6 +65,9 @@ export default async function ReportDetailPage({
           <h2 className="font-semibold">Export report</h2>
           <ReportExports reportId={reportId} integrityState={integrityState} />
         </div>
+      </div>
+      <div className="mt-6">
+        <ReportSigningKey metadata={reportSigningKeyMetadata[reportId]} />
       </div>
       <div className="mt-6">
         <ReportFindingsView reportId={reportId} findings={findings} />
