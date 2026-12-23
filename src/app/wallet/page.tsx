@@ -1,263 +1,169 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { AppShell } from "@/components/app-shell";
+import { WalletConnectionNotice } from "@/components/feedback-state";
 import { Button } from "@/components/ui/button";
-import { WalletAccountConfirmationDialog } from "@/components/wallet-account-confirmation-dialog";
-import { validatePublicationRequest } from "@/lib/wallet/policy";
+import { walletConnectionFailure, type WalletConnectionFailure } from "@/lib/ui/states";
 import {
-  createWalletAccountState,
-  updateWalletAccount,
-  acknowledgeWalletAccountChange,
-  type WalletAccount,
-} from "@/lib/wallet/account-context";
+  evaluateWalletAction,
+  validatePublicationRequest,
+  type WalletNetwork,
+} from "@/lib/wallet/policy";
 
-type SigningState = "idle" | "signing" | "signed" | "error";
+type ConnectionState = "disconnected" | "connecting" | "connected";
 
-export default function WalletPage() {
-  const [connectionState, setConnectionState] = useState("disconnected");
-  const [signingState, setSigningState] = useState<SigningState>("idle");
-  const [signingError, setSigningError] = useState<string | null>(null);
-  const [currentAccount, setCurrentAccount] = useState<WalletAccount | null>(
-    null
-  );
-  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
-  const [pendingAccount, setPendingAccount] = useState<WalletAccount | null>(
-    null
-  );
-  const walletAccountStateRef = useRef(createWalletAccountState());
-  const signingAbortControllerRef = useRef<AbortController | null>(null);
-  const signingPromptIdRef = useRef<string | null>(null);
+/**
+ * Connect seam: resolves when the wallet approves the connection and rejects
+ * (for example with code 4001) when the user declines it in the wallet. The
+ * default keeps the current simulated connection until a provider is wired.
+ */
+async function defaultConnectWallet(): Promise<void> {}
 
+export function WalletPageView({
+  connectWallet = defaultConnectWallet,
+}: {
+  connectWallet?: () => Promise<void>;
+}) {
+  const [state, setState] = useState<ConnectionState>("disconnected");
+  const [selectedNetwork, setSelectedNetwork] = useState<WalletNetwork>("testnet");
+  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>("testnet");
+  const [failure, setFailure] = useState<WalletConnectionFailure | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const attempt = useRef(0);
+
+  const gate = evaluateWalletAction({
+    connected: state === "connected",
+    connectedNetwork: walletNetwork,
+    selectedNetwork,
+  });
   const check = validatePublicationRequest(
-    "testnet",
-    "testnet",
+    walletNetwork,
+    selectedNetwork,
     "C" + "A".repeat(55),
-    "report:REP-2041"
+    "report:REP-2041",
   );
+  const otherErrors = check.errors.filter((error) => gate.allowed || error !== gate.message);
 
-  // Cancel any in-flight signing request when component unmounts
-  useEffect(() => {
-    return () => {
-      if (signingAbortControllerRef.current) {
-        signingAbortControllerRef.current.abort();
-      }
-    };
-  }, []);
-
-  // Reset signing state on connection state change
-  useEffect(() => {
-    if (connectionState !== "connected") {
-      setSigningState("idle");
-      setSigningError(null);
-      signingPromptIdRef.current = null;
+  async function connect() {
+    const current = ++attempt.current;
+    setState("connecting");
+    setFailure(null);
+    try {
+      await connectWallet();
+      if (attempt.current !== current) return;
+      setState("connected");
+    } catch (error) {
+      if (attempt.current !== current) return;
+      setState("disconnected");
+      setFailure(walletConnectionFailure(error));
     }
-  }, [connectionState]);
+  }
 
-  // Handle wallet account changes with confirmation
-  const handleAccountChange = useCallback(
-    (newAccount: WalletAccount) => {
-      walletAccountStateRef.current = updateWalletAccount(
-        walletAccountStateRef.current,
-        newAccount
-      );
-
-      if (walletAccountStateRef.current.hasChanged) {
-        // If we're in the middle of a signing operation, show confirmation
-        if (signingState === "signing" || signingState === "signed") {
-          setPendingAccount(newAccount);
-          setConfirmDialogOpen(true);
-        } else {
-          // Just update the current account without confirmation
-          setCurrentAccount(newAccount);
-          walletAccountStateRef.current = acknowledgeWalletAccountChange(
-            walletAccountStateRef.current
-          );
-        }
-      } else {
-        // Initial connection or same account update
-        setCurrentAccount(newAccount);
-      }
-    },
-    [signingState]
-  );
-
-  // Confirm wallet account change
-  const handleConfirmAccountChange = useCallback(() => {
-    if (pendingAccount) {
-      setCurrentAccount(pendingAccount);
-      walletAccountStateRef.current = acknowledgeWalletAccountChange(
-        walletAccountStateRef.current
-      );
-      setConfirmDialogOpen(false);
-      setPendingAccount(null);
-      // Cancel any ongoing signing since the account changed
-      setSigningState("idle");
-      setSigningError(null);
-    }
-  }, [pendingAccount]);
-
-  // Cancel wallet account change
-  const handleCancelAccountChange = useCallback(() => {
-    setConfirmDialogOpen(false);
-    setPendingAccount(null);
-    walletAccountStateRef.current = createWalletAccountState();
-  }, []);
-
-  const handleSign = useCallback(async () => {
-    // Prevent duplicate signing prompts
-    if (signingState === "signing") {
+  function publish() {
+    // Defense in depth: re-check at action time, not only when rendering.
+    const current = evaluateWalletAction({
+      connected: state === "connected",
+      connectedNetwork: walletNetwork,
+      selectedNetwork,
+    });
+    if (!current.allowed) {
+      setNotice(current.message);
       return;
     }
-
-    // Abort any previous signing request
-    if (signingAbortControllerRef.current) {
-      signingAbortControllerRef.current.abort();
-    }
-
-    // Create new abort controller for this signing request
-    const abortController = new AbortController();
-    signingAbortControllerRef.current = abortController;
-
-    // Generate unique prompt ID to prevent duplicate handlers
-    const promptId = `signing-${Date.now()}-${Math.random()}`;
-    signingPromptIdRef.current = promptId;
-
-    setSigningState("signing");
-    setSigningError(null);
-
-    try {
-      // Simulate wallet signing request
-      // In production, this would interact with actual wallet provider
-      await new Promise<void>((resolve, reject) => {
-        const timeoutId = setTimeout(() => {
-          if (abortController.signal.aborted) {
-            reject(new DOMException("Signing cancelled", "AbortError"));
-          } else {
-            resolve();
-          }
-        }, 1000);
-
-        abortController.signal.addEventListener("abort", () => {
-          clearTimeout(timeoutId);
-          reject(new DOMException("Signing cancelled", "AbortError"));
-        });
-      });
-
-      // Only update state if this prompt ID is still current
-      if (signingPromptIdRef.current === promptId) {
-        setSigningState("signed");
-      }
-    } catch (error) {
-      // Only update state if this prompt ID is still current
-      if (signingPromptIdRef.current === promptId) {
-        const message =
-          error instanceof DOMException && error.name === "AbortError"
-            ? "Signing was cancelled"
-            : error instanceof Error
-              ? error.message
-              : "An error occurred during signing";
-
-        setSigningState("error");
-        setSigningError(message);
-      }
-    }
-  }, [signingState]);
-
-  const handleRetrySign = useCallback(() => {
-    setSigningError(null);
-    setSigningState("idle");
-  }, []);
+    setNotice("Payload ready for signing on the selected network.");
+  }
 
   return (
     <AppShell
       title="Wallet ownership"
       description="Connect a browser wallet only for an explicitly approved publication action."
     >
-      <WalletAccountConfirmationDialog
-        isOpen={confirmDialogOpen}
-        previousAccount={walletAccountStateRef.current.previousAccount}
-        currentAccount={pendingAccount}
-        onConfirm={handleConfirmAccountChange}
-        onCancel={handleCancelAccountChange}
-      />
       <section className="max-w-xl rounded-lg border border-line bg-surface p-6 shadow-panel">
         <p className="text-sm text-muted">
           Runner identities and secret keys never enter the browser.
         </p>
-        <div className="mt-5 rounded-md bg-canvas p-4 text-sm">
+        <div className="mt-5 grid gap-4 rounded-md bg-canvas p-4 text-sm">
+          <label className="grid gap-1">
+            <span className="font-medium">Selected network</span>
+            <select
+              value={selectedNetwork}
+              onChange={(event) => {
+                setSelectedNetwork(event.target.value as WalletNetwork);
+                setNotice(null);
+              }}
+              className="rounded border border-line bg-surface px-2 py-1"
+            >
+              <option value="testnet">Testnet</option>
+              <option value="mainnet">Mainnet</option>
+            </select>
+          </label>
+          <label className="grid gap-1">
+            <span className="font-medium">Wallet network</span>
+            <select
+              value={walletNetwork}
+              onChange={(event) => {
+                setWalletNetwork(event.target.value as WalletNetwork);
+                setNotice(null);
+              }}
+              className="rounded border border-line bg-surface px-2 py-1"
+            >
+              <option value="testnet">Testnet</option>
+              <option value="mainnet">Mainnet</option>
+            </select>
+          </label>
           <p>
-            Network: <strong>Testnet</strong>
-          </p>
-          <p className="mt-1">
             Operation: <strong>Publish report commitment</strong>
           </p>
         </div>
-
-        <Button
-          className="mt-5"
-          onClick={() => {
-            const newAccount: WalletAccount = {
-              address: "0x" + "a".repeat(40),
-              chainId: "1",
-              timestamp: Date.now(),
-            };
-            setConnectionState("connected");
-            handleAccountChange(newAccount);
-          }}
-          disabled={connectionState === "connected"}
-        >
-          {connectionState === "connected" ? "Wallet connected" : "Connect wallet"}
-        </Button>
-
-        {connectionState === "connected" && currentAccount && (
-          <div className="mt-4 space-y-2">
-            <p className="text-sm text-emerald-700">
-              Address ownership verified. Review the payload before signing.
-            </p>
-            <p className="text-xs text-muted break-all">
-              Connected: {currentAccount.address}
-            </p>
-          </div>
-        )}
-
-        {connectionState === "connected" && signingState !== "signed" && (
+        <div className="mt-5 flex flex-wrap gap-2">
           <Button
-            className="mt-4"
-            onClick={handleSign}
-            disabled={signingState === "signing"}
+            onClick={connect}
+            disabled={state === "connecting" || state === "connected"}
+            aria-live="polite"
           >
-            {signingState === "signing" ? "Signing..." : "Sign and publish"}
+            {state === "connected"
+              ? "Wallet connected"
+              : state === "connecting"
+                ? "Connecting wallet…"
+                : "Connect wallet"}
           </Button>
-        )}
-
-        {signingState === "signed" && (
-          <p className="mt-4 text-sm text-emerald-700">
-            Signature confirmed. Report is being published.
+          <Button
+            variant="secondary"
+            onClick={publish}
+            disabled={!gate.allowed}
+            aria-describedby={!gate.allowed && state === "connected" ? "wallet-action-blocked" : undefined}
+          >
+            Publish report commitment
+          </Button>
+        </div>
+        {failure && <WalletConnectionNotice failure={failure} onRetry={connect} />}
+        {state === "connected" && gate.allowed && (
+          <p role="status" aria-live="polite" className="mt-4 text-sm text-emerald-700">
+            Address ownership verified. Review the payload before signing.
           </p>
         )}
-
-        {!check.valid && (
+        {!gate.allowed && state === "connected" && (
+          <p id="wallet-action-blocked" role="alert" className="mt-4 text-sm text-red-700">
+            {gate.message}
+          </p>
+        )}
+        {notice && (
+          <p role="status" aria-live="polite" className="mt-4 text-sm text-muted">
+            {notice}
+          </p>
+        )}
+        {otherErrors.length > 0 && (
           <ul className="mt-4 text-sm text-red-700">
-            {check.errors.map((error) => (
+            {otherErrors.map((error) => (
               <li key={error}>{error}</li>
             ))}
           </ul>
         )}
-
-        {signingError && (
-          <div className="mt-4 rounded-md bg-red-50 p-4">
-            <p className="text-sm text-red-700">{signingError}</p>
-            {signingState === "error" && (
-              <Button
-                className="mt-3 text-sm"
-                onClick={handleRetrySign}
-              >
-                Try again
-              </Button>
-            )}
-          </div>
-        )}
       </section>
     </AppShell>
   );
+}
+
+export default function WalletPage() {
+  return <WalletPageView />;
 }
