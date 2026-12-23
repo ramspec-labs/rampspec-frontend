@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
+import { WalletAccountConfirmationDialog } from "@/components/wallet-account-confirmation-dialog";
 import { useOrganization } from "@/components/organization-context";
 import { ApiClient, ApiError } from "@/lib/api";
 import {
@@ -13,6 +14,8 @@ import {
   type ReferenceRunResult,
 } from "@/lib/runs/reference";
 import { clearDraft } from "@/lib/runs/draft";
+import { useAnnouncer } from "@/hooks/use-announcer";
+import { announcements } from "@/lib/ui/announce";
 
 const ids = {
   organization: "organization_00000000-0000-4000-8000-000000000001",
@@ -30,15 +33,25 @@ type SubmitState =
 
 export default function SubmitRunPage() {
   const { current: organization } = useOrganization();
+  const { announce } = useAnnouncer();
   const [idempotencyKey] = useState(() => `reviewer-${crypto.randomUUID()}`);
   const [targetOrigin, setTargetOrigin] = useState("");
   const [result, setResult] = useState<ReferenceRunResult>();
   const [error, setError] = useState<string>();
   const [state, setState] = useState<SubmitState>("idle");
   const [pollingAttempt, setPollingAttempt] = useState(0);
+  const [currentAccount, setCurrentAccount] = useState<WalletAccount | null>(
+    null
+  );
+  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
+  const [pendingAccount, setPendingAccount] = useState<WalletAccount | null>(
+    null
+  );
   
   const abortControllerRef = useRef<AbortController | null>(null);
   const currentOrgRef = useRef(ids.organization);
+  const errorSummaryRef = useRef<HTMLDivElement>(null);
+  const targetOriginFieldRef = useRef<HTMLInputElement>(null);
 
   const client = useMemo(
     () =>
@@ -49,6 +62,22 @@ export default function SubmitRunPage() {
       }),
     [],
   );
+
+  // Move focus to error summary when an error appears
+  useEffect(() => {
+    if (error && errorSummaryRef.current) {
+      errorSummaryRef.current.focus();
+    }
+  }, [error]);
+
+  // Clear error when field is edited after validation failure
+  const handleTargetOriginChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setTargetOrigin(event.target.value);
+    // Clear error only if it's a backend validation error (not a client-side validation)
+    if (error && state === "idle") {
+      setError(undefined);
+    }
+  };
 
   // Cleanup polling on unmount or org change
   useEffect(() => {
@@ -76,10 +105,67 @@ export default function SubmitRunPage() {
     }
   }, [ids.organization]);
 
+  // Handle wallet account changes with confirmation during workflow
+  const handleAccountChange = (newAccount: WalletAccount | null) => {
+    if (newAccount === null) {
+      setCurrentAccount(null);
+      return;
+    }
+
+    walletAccountStateRef.current = updateWalletAccount(
+      walletAccountStateRef.current,
+      newAccount
+    );
+
+    if (walletAccountStateRef.current.hasChanged) {
+      // If we're in the middle of a workflow operation, show confirmation
+      if (state === "submitting" || state === "polling") {
+        setPendingAccount(newAccount);
+        setConfirmDialogOpen(true);
+      } else {
+        // Just update the current account without confirmation
+        setCurrentAccount(newAccount);
+        walletAccountStateRef.current = acknowledgeWalletAccountChange(
+          walletAccountStateRef.current
+        );
+      }
+    } else {
+      // Initial connection or same account update
+      setCurrentAccount(newAccount);
+    }
+  };
+
+  // Confirm wallet account change
+  const handleConfirmAccountChange = () => {
+    if (pendingAccount) {
+      setCurrentAccount(pendingAccount);
+      walletAccountStateRef.current = acknowledgeWalletAccountChange(
+        walletAccountStateRef.current
+      );
+      setConfirmDialogOpen(false);
+      setPendingAccount(null);
+      // Cancel polling since account changed
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      setState("idle");
+      setError("Workflow cancelled due to account change. Please restart.");
+    }
+  };
+
+  // Cancel wallet account change
+  const handleCancelAccountChange = () => {
+    setConfirmDialogOpen(false);
+    setPendingAccount(null);
+    walletAccountStateRef.current = createWalletAccountState();
+  };
+
   async function startPolling(runId: string) {
     setState("polling");
     setError(undefined);
     setPollingAttempt(0);
+    announce(announcements.polling(0), { politeness: "polite" });
 
     // Cancel any existing polling
     if (abortControllerRef.current) {
@@ -99,13 +185,24 @@ export default function SubmitRunPage() {
           maxDelayMs: 30000,
           backoffMultiplier: 1.5,
           signal: abortControllerRef.current.signal,
-          onAttempt: (attempt) => setPollingAttempt(attempt),
+          onAttempt: (attempt) => {
+            setPollingAttempt(attempt);
+            announce(announcements.polling(attempt), { politeness: "polite" });
+          },
         },
       );
 
       if (pollingResult.isTerminal) {
         setResult(pollingResult.result);
         setState("idle");
+        // Announce completion based on the run state
+        if (pollingResult.result.run.state === "completed") {
+          announce(announcements.completed, { politeness: "assertive" });
+        } else {
+          announce("Reference check completed with errors.", {
+            politeness: "assertive",
+          });
+        }
       } else {
         // Max attempts reached without terminal state
         setState("stale");
@@ -113,6 +210,7 @@ export default function SubmitRunPage() {
         setError(
           "The reference run is still in progress. Please refresh to check for updates.",
         );
+        announce(announcements.stale, { politeness: "assertive" });
       }
     } catch (caught) {
       // Don't set error for intentional aborts (e.g., navigation)
@@ -125,19 +223,23 @@ export default function SubmitRunPage() {
         if (caught.problem.status === 401 || caught.problem.status === 403) {
           setState("unauthorized");
           setError("You don't have permission to access this run.");
+          announce(announcements.unauthorized, { politeness: "assertive" });
         } else {
           setState("idle");
           setError(
             caught.message || "Failed to fetch reference run results.",
           );
+          announce(
+            announcements.error("Failed to fetch reference run results."),
+            { politeness: "assertive" }
+          );
         }
       } else {
         setState("idle");
-        setError(
-          caught instanceof Error
-            ? caught.message
-            : "Failed to fetch reference run results.",
-        );
+        const errorMsg =
+          caught instanceof Error ? caught.message : "Failed to fetch reference run results.";
+        setError(errorMsg);
+        announce(announcements.error(errorMsg), { politeness: "assertive" });
       }
     } finally {
       abortControllerRef.current = null;
@@ -150,6 +252,7 @@ export default function SubmitRunPage() {
     setError(undefined);
     setResult(undefined);
     setPollingAttempt(0);
+    announce(announcements.submitting, { politeness: "polite" });
 
     try {
       const submitResult = await submitReferenceRun(
@@ -166,16 +269,26 @@ export default function SubmitRunPage() {
 
       // Clear draft on successful submission
       clearDraft();
+      announce(announcements.submitted, { politeness: "assertive" });
 
       // Start polling for results
       await startPolling(submitResult.run.id);
     } catch (caught) {
       setState("idle");
-      setError(
+      const errorMsg =
         caught instanceof ApiError
           ? caught.message
-          : "The API could not complete the reference run.",
-      );
+          : "The API could not complete the reference run.";
+      setError(errorMsg);
+      
+      // If this is a field-specific validation error, focus on the field
+      if (caught instanceof ApiError && caught.message.includes("origin")) {
+        if (targetOriginFieldRef.current) {
+          setTimeout(() => targetOriginFieldRef.current?.focus(), 0);
+        }
+      }
+      
+      announce(announcements.error(errorMsg), { politeness: "assertive" });
     }
   }
 
@@ -186,6 +299,13 @@ export default function SubmitRunPage() {
       title="Run the SEP-1 reference check"
       description="Probe an approved target and receive a backend-generated evidence summary."
     >
+      <WalletAccountConfirmationDialog
+        isOpen={confirmDialogOpen}
+        previousAccount={walletAccountStateRef.current.previousAccount}
+        currentAccount={pendingAccount}
+        onConfirm={handleConfirmAccountChange}
+        onCancel={handleCancelAccountChange}
+      />
       <div className="grid max-w-4xl gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <form
           onSubmit={submit}
@@ -201,9 +321,10 @@ export default function SubmitRunPage() {
             id="target-origin"
             type="url"
             required
+            ref={targetOriginFieldRef}
             value={targetOrigin}
             placeholder="https://approved-anchor.example"
-            onChange={(event) => setTargetOrigin(event.target.value)}
+            onChange={handleTargetOriginChange}
             disabled={isLoading}
             className="mt-2 w-full rounded-md border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-accent focus:ring-2 focus:ring-cyan-100 disabled:opacity-50"
           />
@@ -222,8 +343,10 @@ export default function SubmitRunPage() {
 
           {error && (
             <div
+              ref={errorSummaryRef}
               role="alert"
-              className="mt-5 flex gap-3 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+              tabIndex={-1}
+              className="mt-5 flex gap-3 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800 focus:outline-none focus:ring-2 focus:ring-accent"
             >
               <AlertCircle className="mt-0.5 shrink-0" size={17} />
               <span>{error}</span>

@@ -1,349 +1,234 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+// @vitest-environment jsdom
+
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import RunnersPage from "./page";
 
-// Mock the AppShell component
-let mockAppShellProps: Record<string, unknown> = {};
-vi.mock("@/components/app-shell", () => ({
-  AppShell: ({ children, title, description }: { children: React.ReactNode; title: string; description?: string }) => {
-    mockAppShellProps = { title, description };
-    return <div data-testid="app-shell" data-title={title} data-description={description}>{children}</div>;
-  },
-}));
+function jsonResponse(status: number, body: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: String(status),
+    headers: { get: () => null },
+    json: async () => body,
+  } as Response;
+}
 
-// Mock the StatusBadge component
-vi.mock("@/components/ui/status-badge", () => ({
-  StatusBadge: ({ status, children }: { status: string; children: React.ReactNode }) => (
-    <span data-testid="status-badge" data-status={status}>
-      {children}
-    </span>
-  ),
-}));
+const fetchMock = vi.fn();
 
-import { vi } from "vitest";
+function openForm() {
+  render(<RunnersPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Register runner" }));
+  return screen.getByRole("form", { name: "Runner registration" });
+}
 
-describe("RunnersPage", () => {
+function fillForm(overrides: Partial<Record<"name" | "mode" | "version" | "capabilities", string>> = {}) {
+  fireEvent.change(screen.getByLabelText("Runner name"), {
+    target: { value: overrides.name ?? "local-payments" },
+  });
+  fireEvent.change(screen.getByLabelText("Mode"), {
+    target: { value: overrides.mode ?? "local" },
+  });
+  fireEvent.change(screen.getByLabelText("Version"), {
+    target: { value: overrides.version ?? "1.8.2" },
+  });
+  fireEvent.change(screen.getByLabelText("Capabilities"), {
+    target: { value: overrides.capabilities ?? "sep-1, sep-6" },
+  });
+}
+
+function submitForm() {
+  fireEvent.click(screen.getByRole("button", { name: "Register runner" }));
+}
+
+describe("RunnersPage registration", () => {
   beforeEach(() => {
-    mockAppShellProps = {};
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
   });
 
-  describe("rendering structure", () => {
-    it("renders the page with correct title and description", () => {
-      render(<RunnersPage />);
-
-      const appShell = screen.getByTestId("app-shell");
-      expect(appShell).toHaveAttribute("data-title", "Runner inventory");
-      expect(appShell).toHaveAttribute("data-description", "Operate hosted and local execution capacity.");
-    });
-
-    it("renders register runner button", () => {
-      render(<RunnersPage />);
-
-      const button = screen.getByRole("button", { name: /register runner/i });
-      expect(button).toBeInTheDocument();
-      expect(button).toHaveClass("rounded-md", "bg-accent", "px-4", "py-2");
-    });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
   });
 
-  describe("table view (md breakpoint and above)", () => {
-    it("renders table with correct structure", () => {
-      render(<RunnersPage />);
+  it("opens a metadata-only form with labelled fields and no secret inputs", () => {
+    render(<RunnersPage />);
+    expect(screen.queryByRole("form")).toBeNull();
 
-      const table = screen.getByRole("table");
-      expect(table).toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Register runner" }));
+    const form = screen.getByRole("form", { name: "Runner registration" });
 
-    it("renders table caption", () => {
-      render(<RunnersPage />);
-
-      const caption = screen.getByText("Registered runners");
-      expect(caption).toHaveClass("sr-only");
-    });
-
-    it("renders all column headers", () => {
-      render(<RunnersPage />);
-
-      const headers = ["Runner", "Mode", "Version", "Heartbeat", "Health", "Lease"];
-      headers.forEach((header) => {
-        expect(screen.getByText(header)).toBeInTheDocument();
-      });
-    });
-
-    it("renders all runner data in table rows", () => {
-      render(<RunnersPage />);
-
-      // Check first runner
-      expect(screen.getByText("hosted-eu-1")).toBeInTheDocument();
-      expect(screen.getByText("Hosted")).toBeInTheDocument();
-      expect(screen.getByText("1.8.2")).toBeInTheDocument();
-      expect(screen.getByText("12s ago")).toBeInTheDocument();
-
-      // Check second runner
-      expect(screen.getByText("local-payments")).toBeInTheDocument();
-      expect(screen.getByText("Local")).toBeInTheDocument();
-      expect(screen.getByText("1.8.1")).toBeInTheDocument();
-      expect(screen.getByText("4m ago")).toBeInTheDocument();
-      expect(screen.getByText("expired")).toBeInTheDocument();
-    });
-
-    it("renders health badges with correct status", () => {
-      render(<RunnersPage />);
-
-      const badges = screen.getAllByTestId("status-badge");
-      expect(badges).toHaveLength(2);
-
-      // First runner (healthy)
-      expect(badges[0]).toHaveAttribute("data-status", "success");
-      expect(badges[0]).toHaveTextContent("healthy");
-
-      // Second runner (offline)
-      expect(badges[1]).toHaveAttribute("data-status", "danger");
-      expect(badges[1]).toHaveTextContent("offline");
-    });
-
-    it("renders table with responsive hidden class for md breakpoint", () => {
-      const { container } = render(<RunnersPage />);
-
-      const tableContainer = container.querySelector(".hidden.md\\:block");
-      expect(tableContainer).toBeInTheDocument();
-      expect(tableContainer).toHaveClass("overflow-hidden", "rounded-lg", "border", "border-line", "bg-surface");
-    });
+    expect(screen.getByLabelText("Runner name")).toBeTruthy();
+    expect(screen.getByLabelText("Mode")).toBeTruthy();
+    expect(screen.getByLabelText("Version")).toBeTruthy();
+    expect(screen.getByLabelText("Capabilities")).toBeTruthy();
+    expect(form.querySelectorAll("input, select")).toHaveLength(4);
+    expect(screen.queryByLabelText(/token|secret|password|api key/i)).toBeNull();
+    expect(
+      screen.getByText(/registration tokens, keys, and other secrets stay on the runner host/i),
+    ).toBeTruthy();
   });
 
-  describe("compact list view (below md breakpoint)", () => {
-    it("renders compact list with correct structure", () => {
-      const { container } = render(<RunnersPage />);
+  it("validates fields, links errors, and focuses the first invalid field", () => {
+    openForm();
+    submitForm();
 
-      const compactList = container.querySelector(".md\\:hidden");
-      expect(compactList).toBeInTheDocument();
-      expect(compactList).toHaveClass("mt-4", "space-y-3");
-    });
+    const name = screen.getByLabelText("Runner name");
+    expect(screen.getByText("Runner name is required.")).toBeTruthy();
+    expect(screen.getByText("Runner version is required.")).toBeTruthy();
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(name.getAttribute("aria-describedby")).toContain("runner-name-error");
+    expect(document.activeElement).toBe(name);
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Check the highlighted fields before submitting.",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
-    it("renders all runners as cards in compact view", () => {
-      const { container } = render(<RunnersPage />);
+  it("rejects credential-like metadata without keeping or echoing the value", () => {
+    openForm();
+    fillForm({ name: "token=super-secret-value" });
+    submitForm();
 
-      const cards = container.querySelectorAll(".md\\:hidden > div");
-      // Filter out the space container, get actual card divs
-      const actualCards = Array.from(cards).filter((card) =>
-        card.classList.contains("rounded-lg") && card.classList.contains("border")
+    expect((screen.getByLabelText("Runner name") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/Remove credentials/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("super-secret-value");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("shows loading, then accepted state with backend-returned details", async () => {
+    let resolveFetch: ((response: Response) => void) | undefined;
+    fetchMock.mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const form = openForm();
+    fillForm();
+    submitForm();
+
+    const submitting = screen.getByRole("button", { name: /Registering runner/i });
+    expect((submitting as HTMLButtonElement).disabled).toBe(true);
+    expect(form.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => {
+      resolveFetch?.(
+        jsonResponse(201, {
+          status: "accepted",
+          runner: { id: "rnr_123", name: "local-payments", mode: "local", version: "1.8.2" },
+        }),
       );
-      expect(actualCards.length).toBeGreaterThan(0);
     });
 
-    it("renders all runner information in compact cards", () => {
-      render(<RunnersPage />);
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Runner registration accepted.");
+    expect(status.textContent).toContain("rnr_123");
+    expect(status.textContent).toContain("local-payments");
+    expect(document.activeElement).toBe(status);
 
-      // First runner
-      expect(screen.getByText("hosted-eu-1")).toBeInTheDocument();
-      expect(screen.getAllByText("Hosted")).length > 0;
-      expect(screen.getAllByText("1.8.2")).length > 0;
-
-      // Second runner
-      expect(screen.getByText("local-payments")).toBeInTheDocument();
-      expect(screen.getAllByText("Local")).length > 0;
-      expect(screen.getAllByText("1.8.1")).length > 0;
-    });
-
-    it("displays labels and values in compact view", () => {
-      render(<RunnersPage />);
-
-      // Check for labels (should appear multiple times in compact view)
-      const modeLabels = screen.getAllByText("Mode");
-      expect(modeLabels.length).toBeGreaterThan(0);
-
-      const versionLabels = screen.getAllByText("Version");
-      expect(versionLabels.length).toBeGreaterThan(0);
-
-      const heartbeatLabels = screen.getAllByText("Heartbeat");
-      expect(heartbeatLabels.length).toBeGreaterThan(0);
-
-      const healthLabels = screen.getAllByText("Health");
-      expect(healthLabels.length).toBeGreaterThan(0);
-
-      const leaseLabels = screen.getAllByText("Lease");
-      expect(leaseLabels.length).toBeGreaterThan(0);
-    });
-
-    it("renders status badges in compact view", () => {
-      render(<RunnersPage />);
-
-      const badges = screen.getAllByTestId("status-badge");
-      expect(badges.length).toBeGreaterThan(0);
-      expect(badges.some((badge) => badge.textContent === "healthy")).toBe(true);
-      expect(badges.some((badge) => badge.textContent === "offline")).toBe(true);
-    });
-
-    it("displays runner names as card headers", () => {
-      render(<RunnersPage />);
-
-      const headers = screen.getAllByText(/hosted-eu-1|local-payments/);
-      expect(headers.length).toBeGreaterThan(0);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://localhost:4000/v1/runners");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>)["Idempotency-Key"]).toBeTruthy();
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: "local-payments",
+      mode: "local",
+      version: "1.8.2",
+      capabilities: ["sep-1", "sep-6"],
     });
   });
 
-  describe("state handling", () => {
-    it("renders both table and list views in same render", () => {
-      const { container } = render(<RunnersPage />);
+  it("shows pending state and its registration reference", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(202, { status: "pending", registration: { id: "reg_456" } }),
+    );
+    openForm();
+    fillForm();
+    submitForm();
 
-      // Should have table (hidden on mobile)
-      const table = screen.getByRole("table");
-      expect(table).toBeInTheDocument();
-
-      // Should have compact list (hidden on desktop)
-      const compactView = container.querySelector(".md\\:hidden");
-      expect(compactView).toBeInTheDocument();
-    });
-
-    it("displays runners with consistent data across both views", () => {
-      render(<RunnersPage />);
-
-      // All runner names should appear
-      expect(screen.getAllByText("hosted-eu-1").length).toBeGreaterThan(0);
-      expect(screen.getAllByText("local-payments").length).toBeGreaterThan(0);
-
-      // All modes should appear
-      expect(screen.getAllByText("Hosted").length).toBeGreaterThan(0);
-      expect(screen.getAllByText("Local").length).toBeGreaterThan(0);
-    });
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Registration pending.");
+    expect(status.textContent).toContain("reg_456");
+    expect(status.textContent).toContain("pending");
   });
 
-  describe("accessibility", () => {
-    it("renders semantic table with caption", () => {
-      render(<RunnersPage />);
+  it.each([
+    [409, { type: "about:blank", title: "Conflict", status: 409 }, "conflict"],
+    [422, { type: "about:blank", title: "Rejected", status: 422 }, "rejected"],
+    [403, { type: "about:blank", title: "Denied", status: 403 }, "unauthorized"],
+    [412, { type: "about:blank", title: "Stale", status: 412 }, "stale"],
+    [500, { type: "about:blank", title: "Oops", status: 500 }, "error"],
+    [400, { type: "about:blank", title: "Bad", status: 400 }, "rejected"],
+  ] as const)("shows terminal feedback for HTTP %i and preserves input", async (statusCode, body, label) => {
+    fetchMock.mockResolvedValue(jsonResponse(statusCode, body));
+    openForm();
+    fillForm();
+    submitForm();
 
-      const caption = screen.getByText("Registered runners");
-      expect(caption).toBeInTheDocument();
-      // Caption should be screen-reader only
-      expect(caption).toHaveClass("sr-only");
-    });
-
-    it("uses proper heading hierarchy", () => {
-      render(<RunnersPage />);
-
-      const heading = screen.getByText("Runner inventory");
-      expect(heading.tagName).toMatch(/h1/i);
-    });
-
-    it("renders button with accessible name", () => {
-      render(<RunnersPage />);
-
-      const button = screen.getByRole("button", { name: /register runner/i });
-      expect(button).toBeInTheDocument();
-    });
-
-    it("compact cards use semantic structure", () => {
-      const { container } = render(<RunnersPage />);
-
-      const compactCards = container.querySelectorAll(".md\\:hidden > div");
-      expect(compactCards.length).toBeGreaterThan(0);
-    });
-
-    it("does not duplicate content between views", () => {
-      render(<RunnersPage />);
-
-      // Count occurrences of a specific runner name
-      // Should appear exactly twice: once in table, once in compact view
-      const hostedEu1Elements = screen.getAllByText("hosted-eu-1");
-      expect(hostedEu1Elements.length).toBe(2); // One in table, one in compact
-    });
-
-    it("maintains focus management with keyboard navigation", () => {
-      render(<RunnersPage />);
-
-      const button = screen.getByRole("button", { name: /register runner/i });
-      expect(document.body).toBeInTheDocument();
-
-      // Button should be focusable
-      button.focus();
-      expect(document.activeElement).toBe(button);
-    });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(label);
+    expect((screen.getByLabelText("Runner name") as HTMLInputElement).value).toBe("local-payments");
+    expect(screen.getByRole("button", { name: "Register runner" })).toBeTruthy();
   });
 
-  describe("layout responsiveness", () => {
-    it("table view has md breakpoint classes", () => {
-      const { container } = render(<RunnersPage />);
+  it("handles network errors and an unauthorized response body", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("offline"));
+    openForm();
+    fillForm();
+    submitForm();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The runner could not be registered",
+    );
 
-      const tableContainer = container.querySelector(".hidden.md\\:block");
-      expect(tableContainer).toBeInTheDocument();
-    });
-
-    it("compact view has responsive classes", () => {
-      const { container } = render(<RunnersPage />);
-
-      const compactView = container.querySelector(".md\\:hidden");
-      expect(compactView).toBeInTheDocument();
-    });
-
-    it("does not cause horizontal scroll on compact view", () => {
-      const { container } = render(<RunnersPage />);
-
-      const compactList = container.querySelector(".md\\:hidden");
-      expect(compactList).toHaveClass("space-y-3");
-
-      // Check that cards have proper width constraints
-      const cards = compactList?.querySelectorAll(".rounded-lg");
-      cards?.forEach((card) => {
-        // Cards should not have fixed width that could cause overflow
-        const style = window.getComputedStyle(card);
-        expect(style.overflowX).not.toBe("auto");
-      });
-    });
+    cleanup();
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, { state: "unauthorized", detail: "token=hidden" }),
+    );
+    openForm();
+    fillForm();
+    submitForm();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("unauthorized");
+    expect(alert.textContent).not.toContain("hidden");
   });
 
-  describe("visual consistency", () => {
-    it("uses consistent styling classes in both views", () => {
-      const { container } = render(<RunnersPage />);
-
-      // Check status badges appear in both views
-      const badges = screen.getAllByTestId("status-badge");
-      expect(badges.length).toBeGreaterThan(0);
-
-      // Check runner names are displayed as headings/important text
-      const runnerNames = screen.getAllByText(/hosted-eu-1|local-payments/);
-      expect(runnerNames.length).toBeGreaterThanOrEqual(2);
+  it("accepts boundary metadata and rejects an over-long name", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(201, { status: "accepted" }));
+    openForm();
+    fillForm({
+      name: "a".repeat(63),
+      version: "1.0.0-alpha.1",
+      capabilities: Array.from({ length: 16 }, (_, index) => `cap-${String(index)}`).join(","),
     });
+    submitForm();
+    expect((await screen.findByRole("status")).textContent).toContain(
+      "Runner registration accepted.",
+    );
 
-    it("renders cards with consistent border and background", () => {
-      const { container } = render(<RunnersPage />);
-
-      const compactView = container.querySelector(".md\\:hidden");
-      const cards = compactView?.querySelectorAll(".rounded-lg");
-
-      cards?.forEach((card) => {
-        expect(card).toHaveClass("border", "border-line", "bg-surface");
-      });
+    cleanup();
+    fetchMock.mockClear();
+    openForm();
+    fillForm({ name: "a".repeat(64) });
+    submitForm();
+    await waitFor(() => {
+      expect(screen.getByText(/Use 1-63 lowercase letters/)).toBeTruthy();
     });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  describe("content preservation", () => {
-    it("preserves all runner fields in both presentations", () => {
-      render(<RunnersPage />);
+  it("keeps the existing runner inventory and lets the form be cancelled", () => {
+    render(<RunnersPage />);
+    expect(screen.getByText("hosted-eu-1")).toBeTruthy();
+    expect(screen.getByText("local-payments")).toBeTruthy();
+    expect(screen.getByText("Registered runners")).toBeTruthy();
 
-      const fields = ["Mode", "Version", "Heartbeat", "Health", "Lease"];
-
-      fields.forEach((field) => {
-        const occurrences = screen.getAllByText(field);
-        expect(occurrences.length).toBeGreaterThan(0);
-      });
-    });
-
-    it("preserves runner status semantics", () => {
-      render(<RunnersPage />);
-
-      // Health status should be preserved
-      expect(screen.getAllByText("healthy").length).toBeGreaterThan(0);
-      expect(screen.getAllByText("offline").length).toBeGreaterThan(0);
-
-      // Lease status should be preserved
-      expect(screen.getAllByText("idle").length).toBeGreaterThan(0);
-      expect(screen.getAllByText("expired").length).toBeGreaterThan(0);
-    });
-
-    it("preserves runner mode information", () => {
-      render(<RunnersPage />);
-
-      expect(screen.getAllByText("Hosted").length).toBeGreaterThan(0);
-      expect(screen.getAllByText("Local").length).toBeGreaterThan(0);
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Register runner" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(screen.getByRole("button", { name: "Register runner" })).toBeTruthy();
+    expect(screen.getByText("hosted-eu-1")).toBeTruthy();
   });
 });

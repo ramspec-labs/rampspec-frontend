@@ -30,8 +30,8 @@ export const ownershipChallengeHistory: OwnershipChallengeHistory[] = [
 export const suites: Suite[] = [{ id: "suite-smoke", name: "Checkout smoke", description: "Critical purchase and refund paths", risk: "medium", testCount: 18 }, { id: "suite-identity", name: "Identity handoff", description: "Authentication and account recovery controls", risk: "high", testCount: 12 }, { id: "suite-wallet", name: "Wallet recovery", description: "Balance, withdrawal, and recovery paths", risk: "high", testCount: 21 }];
 export const findings: Finding[] = [{ id: "f-101", title: "Refund webhook retries are not bounded", severity: "high", status: "open", evidenceCount: 4 }, { id: "f-102", title: "Ownership header missing on API target", severity: "medium", status: "open", evidenceCount: 2 }, { id: "f-103", title: "Recovery email copy approved", severity: "low", status: "resolved", evidenceCount: 1 }];
 export const reportVersionMetadata: Record<string, ReportVersionMetadata> = {
-  "report-current": { suiteVersion: "2026.09", schemaVersion: "ramp-3", createdAt: "2026-11-20T10:00:00Z" },
-  "report-stale": { suiteVersion: "2026.08", schemaVersion: "ramp-2", createdAt: "2026-11-10T10:00:00Z" },
+  "report-current": { suiteVersion: "2026.09", schemaVersion: "ramp-3", createdAt: "2026-11-20T10:00:00Z", verifiedAt: "2026-11-20T10:05:00Z" },
+  "report-stale": { suiteVersion: "2026.08", schemaVersion: "ramp-2", createdAt: "2026-11-10T10:00:00Z", verifiedAt: "2026-11-10T10:05:00Z" },
 };
 /** Safe public signing key metadata per report; never secret material. */
 export const reportSigningKeyMetadata: Record<string, SigningKeyMetadata> = {

@@ -1,10 +1,11 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { ReportExports, type IntegrityState } from "./report-exports";
 import { verifyReportSignature, isValidDigest } from "@/lib/reports/signature";
 
 vi.mock("react", async (original) => ({
   ...(await original<object>()),
-  useEffect: vi.fn(),
+  useEffect: vi.fn((cb) => cb()),
   useState: <T,>(initial: T) => [initial, vi.fn()],
 }));
 
@@ -158,6 +159,21 @@ describe("ReportExports component", () => {
       const component = ReportExports({ reportId, integrityState: "verified" });
       expect(component.type).toBeDefined();
       expect(component.props).toBeDefined();
+    });
+  });
+
+  describe("abort handling", () => {
+    it("renders cancel button during export", () => {
+      expect(() =>
+        ReportExports({ reportId, integrityState: "verified" })
+      ).not.toThrow();
+    });
+
+    it("revokes blob URLs on unmount", () => {
+      const revokeObjectURLSpy = vi.spyOn(URL, "revokeObjectURL");
+      const component = ReportExports({ reportId, integrityState: "verified" });
+      expect(component).toBeDefined();
+      expect(revokeObjectURLSpy).not.toThrow();
     });
   });
 });

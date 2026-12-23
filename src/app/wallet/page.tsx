@@ -1,75 +1,77 @@
 "use client";
-import { useState, useCallback } from "react";
+import { useRef, useState } from "react";
 import { AppShell } from "@/components/app-shell";
+import { WalletConnectionNotice } from "@/components/feedback-state";
 import { Button } from "@/components/ui/button";
-import { WalletSimulationPreview } from "@/components/wallet-simulation-preview";
+import { walletConnectionFailure, type WalletConnectionFailure } from "@/lib/ui/states";
 import {
+  evaluateWalletAction,
   validatePublicationRequest,
-  validateSimulationRequest,
-  type TransactionSimulation,
+  type WalletNetwork,
 } from "@/lib/wallet/policy";
-import {
-  type SimulationState,
-  createSimulationService,
-} from "@/lib/wallet/simulation";
 
-export default function WalletPage() {
-  const [state, setState] = useState("disconnected");
-  const [simulation, setSimulation] = useState<TransactionSimulation | null>(
-    null
-  );
-  const [simulationState, setSimulationState] = useState<SimulationState>({
-    status: "idle",
+type ConnectionState = "disconnected" | "connecting" | "connected";
+
+/**
+ * Connect seam: resolves when the wallet approves the connection and rejects
+ * (for example with code 4001) when the user declines it in the wallet. The
+ * default keeps the current simulated connection until a provider is wired.
+ */
+async function defaultConnectWallet(): Promise<void> {}
+
+export function WalletPageView({
+  connectWallet = defaultConnectWallet,
+}: {
+  connectWallet?: () => Promise<void>;
+}) {
+  const [state, setState] = useState<ConnectionState>("disconnected");
+  const [selectedNetwork, setSelectedNetwork] = useState<WalletNetwork>("testnet");
+  const [walletNetwork, setWalletNetwork] = useState<WalletNetwork>("testnet");
+  const [failure, setFailure] = useState<WalletConnectionFailure | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const attempt = useRef(0);
+
+  const gate = evaluateWalletAction({
+    connected: state === "connected",
+    connectedNetwork: walletNetwork,
+    selectedNetwork,
   });
+  const check = validatePublicationRequest(
+    walletNetwork,
+    selectedNetwork,
+    "C" + "A".repeat(55),
+    "report:REP-2041",
+  );
+  const otherErrors = check.errors.filter((error) => gate.allowed || error !== gate.message);
 
-  const contractId = "C" + "A".repeat(55);
-  const network = "testnet";
-  const payload = "report:REP-2041";
-
-  const check = validatePublicationRequest(network, network, contractId, payload);
-  const simulationCheck = validateSimulationRequest(simulation, contractId);
-
-  const handleRequestSimulation = useCallback(async () => {
-    setSimulationState({ status: "loading" });
+  async function connect() {
+    const current = ++attempt.current;
+    setState("connecting");
+    setFailure(null);
     try {
-      // Create a service with the API client configuration
-      const service = createSimulationService({
-        baseUrl: process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000",
-        getToken: () => undefined, // Token would come from auth context in production
-        getOrganizationId: () => undefined, // Org ID would come from context
-      });
-
-      const mockSimulation: TransactionSimulation = {
-        id: "sim-" + Date.now(),
-        contractId,
-        network: "testnet",
-        operationType: "publish_report",
-        effects: [
-          {
-            type: "ledger_write",
-            description: "Report commitment written to ledger",
-          },
-          {
-            type: "signature_verify",
-            description: "Signature verified against wallet address",
-          },
-        ],
-        estimatedCost: { amount: "0.1", asset: "XLM" },
-        status: "simulated",
-        expiresAt: new Date(Date.now() + 3600000).toISOString(),
-      };
-
-      // Simulate a brief delay for realistic UX
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      setSimulation(mockSimulation);
-      setSimulationState({ status: "success", simulation: mockSimulation });
+      await connectWallet();
+      if (attempt.current !== current) return;
+      setState("connected");
     } catch (error) {
-      setSimulationState({
-        status: "error",
-        error: error instanceof Error ? error.message : "Failed to simulate transaction",
-      });
+      if (attempt.current !== current) return;
+      setState("disconnected");
+      setFailure(walletConnectionFailure(error));
     }
-  }, [contractId]);
+  }
+
+  function publish() {
+    // Defense in depth: re-check at action time, not only when rendering.
+    const current = evaluateWalletAction({
+      connected: state === "connected",
+      connectedNetwork: walletNetwork,
+      selectedNetwork,
+    });
+    if (!current.allowed) {
+      setNotice(current.message);
+      return;
+    }
+    setNotice("Payload ready for signing on the selected network.");
+  }
 
   return (
     <AppShell
@@ -80,72 +82,88 @@ export default function WalletPage() {
         <p className="text-sm text-muted">
           Runner identities and secret keys never enter the browser.
         </p>
-
-        <div className="mt-5 rounded-md bg-canvas p-4 text-sm">
+        <div className="mt-5 grid gap-4 rounded-md bg-canvas p-4 text-sm">
+          <label className="grid gap-1">
+            <span className="font-medium">Selected network</span>
+            <select
+              value={selectedNetwork}
+              onChange={(event) => {
+                setSelectedNetwork(event.target.value as WalletNetwork);
+                setNotice(null);
+              }}
+              className="rounded border border-line bg-surface px-2 py-1"
+            >
+              <option value="testnet">Testnet</option>
+              <option value="mainnet">Mainnet</option>
+            </select>
+          </label>
+          <label className="grid gap-1">
+            <span className="font-medium">Wallet network</span>
+            <select
+              value={walletNetwork}
+              onChange={(event) => {
+                setWalletNetwork(event.target.value as WalletNetwork);
+                setNotice(null);
+              }}
+              className="rounded border border-line bg-surface px-2 py-1"
+            >
+              <option value="testnet">Testnet</option>
+              <option value="mainnet">Mainnet</option>
+            </select>
+          </label>
           <p>
-            Network: <strong>Testnet</strong>
-          </p>
-          <p className="mt-1">
             Operation: <strong>Publish report commitment</strong>
           </p>
         </div>
-
-        <Button className="mt-5" onClick={() => setState("connected")}>
-          {state === "connected" ? "Wallet connected" : "Connect wallet"}
-        </Button>
-
-        {state === "connected" && (
-          <p className="mt-4 text-sm text-emerald-700">
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Button
+            onClick={connect}
+            disabled={state === "connecting" || state === "connected"}
+            aria-live="polite"
+          >
+            {state === "connected"
+              ? "Wallet connected"
+              : state === "connecting"
+                ? "Connecting wallet…"
+                : "Connect wallet"}
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={publish}
+            disabled={!gate.allowed}
+            aria-describedby={!gate.allowed && state === "connected" ? "wallet-action-blocked" : undefined}
+          >
+            Publish report commitment
+          </Button>
+        </div>
+        {failure && <WalletConnectionNotice failure={failure} onRetry={connect} />}
+        {state === "connected" && gate.allowed && (
+          <p role="status" aria-live="polite" className="mt-4 text-sm text-emerald-700">
             Address ownership verified. Review the payload before signing.
           </p>
         )}
-
-        {!check.valid && (
+        {!gate.allowed && state === "connected" && (
+          <p id="wallet-action-blocked" role="alert" className="mt-4 text-sm text-red-700">
+            {gate.message}
+          </p>
+        )}
+        {notice && (
+          <p role="status" aria-live="polite" className="mt-4 text-sm text-muted">
+            {notice}
+          </p>
+        )}
+        {otherErrors.length > 0 && (
           <ul className="mt-4 text-sm text-red-700">
-            {check.errors.map((error) => (
-              <li key={error}>• {error}</li>
+            {otherErrors.map((error) => (
+              <li key={error}>{error}</li>
             ))}
           </ul>
         )}
-
-        {state === "connected" && check.valid && (
-          <>
-            <div className="mt-5 flex gap-2">
-              <Button
-                variant="default"
-                onClick={handleRequestSimulation}
-                disabled={simulationState.status === "loading"}
-              >
-                {simulationState.status === "loading"
-                  ? "Simulating..."
-                  : "Preview Transaction"}
-              </Button>
-              {simulation && (
-                <Button
-                  variant="outline"
-                  onClick={handleRequestSimulation}
-                >
-                  Regenerate
-                </Button>
-              )}
-            </div>
-
-            {!simulationCheck.valid && (
-              <ul className="mt-4 text-sm text-yellow-700">
-                {simulationCheck.errors.map((error) => (
-                  <li key={error}>• {error}</li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-
-        <WalletSimulationPreview
-          simulation={simulation}
-          state={simulationState}
-          onRetry={handleRequestSimulation}
-        />
       </section>
     </AppShell>
   );
+}
+
+export default function WalletPage() {
+  return <WalletPageView />;
 }

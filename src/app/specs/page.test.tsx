@@ -1,39 +1,62 @@
-import { describe, it, expect } from "vitest";
-import { parseSpecsFilterParams, buildSpecsFilterParams, filterRequirements } from "@/lib/specs/filters";
-import type { SnapshotRequirement } from "@/lib/specs/snapshots";
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import SpecsPage from "./page";
+import { SPEC_SNAPSHOT_CACHE_KEY } from "@/lib/specs/snapshots";
 
-const mockRequirements: SnapshotRequirement[] = [
-  { id: "SEP-01", title: "Test", state: "added", maturity: "stable", coverage: "covered" },
-  { id: "SEP-02", title: "Test", state: "changed", maturity: "draft", coverage: "partial" },
-];
+function setOnline(value: boolean) {
+  Object.defineProperty(navigator, "onLine", { value, configurable: true });
+}
 
-describe("parseSpecsFilterParams", () => {
-  it("parses filter params", () => {
-    const result = parseSpecsFilterParams({ state: "added" });
-    expect(result.state).toEqual(["added"]);
-  });
-
-  it("ignores invalid values", () => {
-    const result = parseSpecsFilterParams({ state: "added,invalid" });
-    expect(result.state).toEqual(["added"]);
-  });
+beforeEach(() => {
+  window.localStorage.clear();
+  setOnline(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
 });
 
-describe("buildSpecsFilterParams", () => {
-  it("builds filter params", () => {
-    const result = buildSpecsFilterParams({ state: ["added"], maturity: [], coverage: [] });
-    expect(result).toEqual({ state: "added" });
-  });
-});
-
-describe("filterRequirements", () => {
-  it("filters by state", () => {
-    const result = filterRequirements(mockRequirements, { state: ["added"], maturity: [], coverage: [] });
-    expect(result).toHaveLength(1);
+describe("SpecsPage offline cache", () => {
+  it("caches the public snapshot after a successful load and can clear it", () => {
+    render(<SpecsPage />);
+    expect(window.localStorage.getItem(SPEC_SNAPSHOT_CACHE_KEY)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("cached for offline viewing");
+    fireEvent.click(screen.getByRole("button", { name: "Clear cached snapshot" }));
+    expect(window.localStorage.getItem(SPEC_SNAPSHOT_CACHE_KEY)).toBeNull();
   });
 
-  it("returns all when no filters", () => {
-    const result = filterRequirements(mockRequirements, { state: [], maturity: [], coverage: [] });
-    expect(result).toHaveLength(2);
+  it("announces offline viewing from the cached snapshot", () => {
+    const savedAt = new Date().toISOString();
+    window.localStorage.setItem(
+      SPEC_SNAPSHOT_CACHE_KEY,
+      JSON.stringify({
+        version: 1,
+        savedAt,
+        snapshot: {
+          semanticVersion: "2026.08",
+          upstreamCommit: "abc1234",
+          contentHash: "sha256:cached",
+          rulePack: "ramp-2",
+          visibility: "public",
+        },
+        requirements: [
+          { id: "SEP-09", title: "Cached requirement", state: "added", maturity: "stable", coverage: "covered" },
+        ],
+      }),
+    );
+    setOnline(false);
+    render(<SpecsPage />);
+    expect(screen.getByRole("status").textContent).toContain("You are offline");
+    expect(screen.getByText("2026.08")).toBeTruthy();
+    expect(screen.getByText(/Cached requirement/)).toBeTruthy();
+  });
+
+  it("does not expose a corrupt or private cache entry while offline", () => {
+    window.localStorage.setItem(SPEC_SNAPSHOT_CACHE_KEY, "not json {");
+    setOnline(false);
+    render(<SpecsPage />);
+    expect(screen.getByRole("status").textContent).toContain("no cached public spec snapshot");
+    expect(window.localStorage.getItem(SPEC_SNAPSHOT_CACHE_KEY)).toBeNull();
   });
 });
