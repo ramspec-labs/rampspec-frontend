@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { DataTable } from "./data-table";
 import type { DataColumn, SortDirection } from "./data-table";
 
 interface TestItem {
@@ -280,6 +283,284 @@ describe("DataTable sorting logic", () => {
 
       // Sorted should be different
       expect(sorted[0].name).not.toBe(mockData[0].name);
+    });
+  });
+});
+
+describe("DataTable keyboard navigation", () => {
+  const columns: DataColumn<TestItem>[] = [
+    {
+      key: "name",
+      label: "Name",
+      render: (item) => item.name,
+    },
+    {
+      key: "severity",
+      label: "Severity",
+      render: (item) => item.severity,
+    },
+  ];
+
+  describe("rendering", () => {
+    it("renders table with keyboard navigation attributes", () => {
+      render(
+        <DataTable
+          caption="Test table"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const table = screen.getByRole("grid", { name: "Test table" });
+      expect(table).toBeInTheDocument();
+    });
+
+    it("renders rows with proper ARIA attributes", () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      // Header row + 3 data rows
+      expect(rows).toHaveLength(4);
+    });
+  });
+
+  describe("keyboard navigation - ArrowDown", () => {
+    it("moves focus from first row to second row on ArrowDown", async () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      const firstDataRow = rows[1] as HTMLTableRowElement;
+
+      // Focus first row
+      firstDataRow.focus();
+      expect(firstDataRow).toHaveFocus();
+
+      // Press ArrowDown
+      fireEvent.keyDown(firstDataRow, { key: "ArrowDown" });
+
+      await waitFor(() => {
+        const secondDataRow = rows[2] as HTMLTableRowElement;
+        expect(secondDataRow).toHaveFocus();
+      });
+    });
+
+    it("does not move focus beyond last row on ArrowDown", () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      const lastDataRow = rows[rows.length - 1] as HTMLTableRowElement;
+
+      lastDataRow.focus();
+      fireEvent.keyDown(lastDataRow, { key: "ArrowDown" });
+
+      expect(lastDataRow).toHaveFocus();
+    });
+  });
+
+  describe("keyboard navigation - ArrowUp", () => {
+    it("moves focus from second row to first row on ArrowUp", async () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      const secondDataRow = rows[2] as HTMLTableRowElement;
+
+      secondDataRow.focus();
+      fireEvent.keyDown(secondDataRow, { key: "ArrowUp" });
+
+      await waitFor(() => {
+        const firstDataRow = rows[1] as HTMLTableRowElement;
+        expect(firstDataRow).toHaveFocus();
+      });
+    });
+
+    it("does not move focus before first row on ArrowUp", () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      const firstDataRow = rows[1] as HTMLTableRowElement;
+
+      firstDataRow.focus();
+      fireEvent.keyDown(firstDataRow, { key: "ArrowUp" });
+
+      expect(firstDataRow).toHaveFocus();
+    });
+  });
+
+  describe("keyboard navigation - Row actions", () => {
+    it("calls onRowAction with Enter key", () => {
+      const onRowAction = vi.fn();
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+          onRowAction={onRowAction}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      const firstDataRow = rows[1] as HTMLTableRowElement;
+
+      firstDataRow.focus();
+      fireEvent.keyDown(firstDataRow, { key: "Enter" });
+
+      expect(onRowAction).toHaveBeenCalledOnce();
+    });
+
+    it("calls onRowAction with Space key", () => {
+      const onRowAction = vi.fn();
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+          onRowAction={onRowAction}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      const firstDataRow = rows[1] as HTMLTableRowElement;
+
+      firstDataRow.focus();
+      fireEvent.keyDown(firstDataRow, { key: " " });
+
+      expect(onRowAction).toHaveBeenCalledOnce();
+    });
+
+    it("does not call onRowAction if not provided", () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      const firstDataRow = rows[1] as HTMLTableRowElement;
+
+      firstDataRow.focus();
+      // Should not throw
+      fireEvent.keyDown(firstDataRow, { key: "Enter" });
+    });
+  });
+
+  describe("focus management", () => {
+    it("sets tabIndex correctly for focused row", () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      const firstDataRow = rows[1] as HTMLTableRowElement;
+
+      firstDataRow.focus();
+      expect(firstDataRow).toHaveAttribute("tabindex", "0");
+    });
+
+    it("sets tabIndex to -1 for non-focused rows", () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const rows = screen.getAllByRole("row");
+      const secondDataRow = rows[2] as HTMLTableRowElement;
+
+      expect(secondDataRow).toHaveAttribute("tabindex", "-1");
+    });
+  });
+
+  describe("empty state", () => {
+    it("renders empty table with keyboard navigation attributes", () => {
+      render(
+        <DataTable
+          caption="Empty table"
+          columns={columns}
+          rows={[]}
+        />
+      );
+
+      const table = screen.getByRole("grid", { name: "Empty table" });
+      expect(table).toBeInTheDocument();
+    });
+  });
+
+  describe("accessibility", () => {
+    it("has proper ARIA grid role", () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const table = screen.getByRole("grid", { name: "Test items" });
+      expect(table).toBeInTheDocument();
+    });
+
+    it("has proper ARIA columnheader roles", () => {
+      render(
+        <DataTable
+          caption="Test items"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const headers = screen.getAllByRole("columnheader");
+      expect(headers.length).toBeGreaterThan(0);
+    });
+
+    it("renders sr-only caption", () => {
+      render(
+        <DataTable
+          caption="Test table caption"
+          columns={columns}
+          rows={mockData}
+        />
+      );
+
+      const caption = screen.getByText("Test table caption", { selector: "caption" });
+      expect(caption).toHaveClass("sr-only");
     });
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ChevronUp, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -25,12 +25,17 @@ export function DataTable<T extends { id: string }>({
   caption,
   columns,
   rows,
+  onRowAction,
 }: {
   caption: string;
   columns: DataColumn<T>[];
   rows: T[];
+  onRowAction?: (row: T, event: KeyboardEvent) => void;
 }) {
   const [sortState, setSortState] = useState<SortState>({ key: null, direction: null });
+  const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
 
   const handleSort = (columnKey: string, sortFn?: (a: T, b: T) => number) => {
     let newDirection: SortDirection;
@@ -68,14 +73,58 @@ export function DataTable<T extends { id: string }>({
     return sortState.direction === "desc" ? sorted.reverse() : sorted;
   })();
 
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTableRowElement>, rowIndex: number, row: T) => {
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        if (rowIndex < sortedRows.length - 1) {
+          setFocusedRowIndex(rowIndex + 1);
+          // Focus the next row
+          setTimeout(() => {
+            const nextRow = rowRefs.current.get(sortedRows[rowIndex + 1].id);
+            nextRow?.focus();
+          }, 0);
+        }
+        break;
+
+      case "ArrowUp":
+        event.preventDefault();
+        if (rowIndex > 0) {
+          setFocusedRowIndex(rowIndex - 1);
+          // Focus the previous row
+          setTimeout(() => {
+            const prevRow = rowRefs.current.get(sortedRows[rowIndex - 1].id);
+            prevRow?.focus();
+          }, 0);
+        }
+        break;
+
+      case "Enter":
+      case " ":
+        event.preventDefault();
+        if (onRowAction) {
+          onRowAction(row, event as unknown as KeyboardEvent);
+        }
+        break;
+
+      default:
+        break;
+    }
+  };
+
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-surface">
-      <table className="w-full text-left text-sm">
+      <table 
+        className="w-full text-left text-sm"
+        ref={tableRef}
+        role="grid"
+        aria-label={caption}
+      >
         <caption className="sr-only">{caption}</caption>
         <thead className="border-b border-line bg-canvas text-xs uppercase tracking-wide text-muted">
-          <tr>
+          <tr role="row">
             {columns.map((column) => (
-              <th key={column.key} scope="col" className="px-4 py-3 font-semibold">
+              <th key={column.key} scope="col" className="px-4 py-3 font-semibold" role="columnheader">
                 {column.sortable ? (
                   <SortableHeader
                     label={column.label}
@@ -92,10 +141,25 @@ export function DataTable<T extends { id: string }>({
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
-          {sortedRows.map((row) => (
-            <tr key={row.id} className="hover:bg-canvas">
+          {sortedRows.map((row, rowIndex) => (
+            <tr
+              key={row.id}
+              ref={(el) => {
+                if (el) {
+                  rowRefs.current.set(row.id, el);
+                }
+              }}
+              className={cn("hover:bg-canvas", {
+                "bg-canvas focus:outline-none focus:ring-2 focus:ring-accent focus:ring-inset": focusedRowIndex === rowIndex,
+              })}
+              tabIndex={focusedRowIndex === rowIndex ? 0 : -1}
+              onKeyDown={(e) => handleKeyDown(e, rowIndex, row)}
+              onFocus={() => setFocusedRowIndex(rowIndex)}
+              role="row"
+              aria-rowindex={rowIndex + 2}
+            >
               {columns.map((column) => (
-                <td key={column.key} className="px-4 py-3 align-top">
+                <td key={column.key} className="px-4 py-3 align-top" role="cell">
                   {column.render(row)}
                 </td>
               ))}
