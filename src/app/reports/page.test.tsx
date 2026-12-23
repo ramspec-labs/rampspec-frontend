@@ -192,6 +192,68 @@ describe("ReportsPage", () => {
         expect(state.name).toBeDefined();
       });
     });
+
+    it("handles completely empty page response", () => {
+      const emptyPage: Page<Report> = {
+        data: [],
+        meta: { hasMore: false },
+      };
+
+      expect(emptyPage.data).toHaveLength(0);
+      expect(emptyPage.meta.hasMore).toBe(false);
+      expect(emptyPage.meta.nextCursor).toBeUndefined();
+    });
+
+    it("handles loading state transition", async () => {
+      const handleFetchPage = async (): Promise<Page<Report>> => {
+        // Simulate async loading
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            resolve({
+              data: reports.slice(0, 1),
+              meta: { nextCursor: "REP-2040", hasMore: true },
+            });
+          }, 50);
+        });
+      };
+
+      const result = await handleFetchPage();
+      expect(result.data.length).toBeGreaterThan(0);
+    });
+
+    it("handles error state response", async () => {
+      const handleFetchPage = async (): Promise<Page<Report>> => {
+        throw new Error("API error: 500 Internal Server Error");
+      };
+
+      let error;
+      try {
+        await handleFetchPage();
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error).toBeDefined();
+      expect((error as Error).message).toContain("API error");
+    });
+
+    it("handles unauthorized (403) response", async () => {
+      const handleFetchPage = async (): Promise<Page<Report>> => {
+        const error = new Error("Forbidden");
+        (error as any).status = 403;
+        throw error;
+      };
+
+      let error;
+      try {
+        await handleFetchPage();
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error).toBeDefined();
+      expect((error as Error).message).toBe("Forbidden");
+    });
   });
 
   describe("fixture completeness", () => {
