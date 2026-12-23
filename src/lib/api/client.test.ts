@@ -23,6 +23,13 @@ describe("ApiClient", () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ type: "https://example.test/problem", title: "Denied", status: 403 }), { status: 403 }));
     await expect(new ApiClient({ baseUrl: "https://api.example.test", fetcher }).get("/v1/projects")).rejects.toBeInstanceOf(ApiError);
   });
+  it("forwards an abort signal to the underlying fetch", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const client = new ApiClient({ baseUrl: "https://api.example.test", fetcher });
+    const controller = new AbortController();
+    await client.post("/v1/integrations/github/webhook-test", {}, "key-1", { signal: controller.signal });
+    expect(fetcher.mock.calls[0][1].signal).toBe(controller.signal);
+  });
   it("captures idempotency replay headers in postWithMetadata", async () => {
     const responseHeaders = new Headers({
       "Idempotency-Replay-Key": "key-1-replay",

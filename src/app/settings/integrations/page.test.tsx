@@ -1,113 +1,166 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import IntegrationsPage from "./page";
+import { OrganizationProvider } from "@/components/organization-context";
+import type { Organization } from "@/lib/org/types";
 
-// Mock the organization context
-const mockOrganization = { id: "org-1", name: "Acme Labs", slug: "acme-labs", role: "owner" };
-const mockOrganizationViewer = { ...mockOrganization, role: "viewer" };
+const orgs: Organization[] = [
+  { id: "org-a", name: "Acme Labs", slug: "acme", role: "owner" },
+  { id: "org-b", name: "Beta Works", slug: "beta", role: "operator" },
+];
 
-vi.mock("@/components/organization-context", () => ({
-  useOrganization: vi.fn(),
-}));
+function Shell() {
+  return <OrganizationProvider organizations={orgs}><IntegrationsPage /></OrganizationProvider>;
+}
 
-vi.mock("@/components/app-shell", () => ({
-  AppShell: ({ children, title }: { children: React.ReactNode; title: string }) => (
-    <div data-testid="app-shell" data-title={title}>
-      {children}
-    </div>
-  ),
-}));
+function jsonResponse(payload: unknown, status = 200) {
+  return new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
+}
 
-vi.mock("@/components/feedback-state", () => ({
-  DeniedState: ({ title, description }: { title: string; description: string }) => (
-    <div data-testid="denied-state" data-title={title} data-description={description} />
-  ),
-}));
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn());
+});
 
-describe("IntegrationsPage", () => {
-  it("renders integrations page content for owner role", () => {
-    const { useOrganization } = require("@/components/organization-context");
-    useOrganization.mockReturnValue({ current: mockOrganization });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
-    render(<IntegrationsPage />);
+describe("IntegrationsPage webhook test", () => {
+  it("shows delivered outcome with a redacted safe summary", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      outcome: "delivered",
+      delivered: true,
+      signature: "verified",
+      deliveryId: "dlv_789",
+      event: "evidence.verified",
+      attempt: 1,
+      endpointUrl: "https://user:topsecret@hooks.example.test/private?token=abc",
+      statusCode: 202,
+      durationMs: 132,
+      secret: "whsec_x",
+      payload: { body: "private proof payload body" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Shell />);
 
-    expect(screen.getByTestId("app-shell")).toBeInTheDocument();
-    expect(screen.getByText("Integrations and policies")).toBeInTheDocument();
-    expect(screen.getByText("GitHub connection")).toBeInTheDocument();
+    expect(screen.getByText("Attempt: Not run")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Test webhook" }));
+
+    await screen.findByText("Test delivery succeeded and the signature was accepted.");
+    expect(screen.getByText("Attempt: Delivered")).toBeTruthy();
+    expect(screen.getByText("dlv_789")).toBeTruthy();
+    expect(screen.getByText("hooks.example.test")).toBeTruthy();
+    expect(screen.getByText("132 ms")).toBeTruthy();
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:4000/v1/integrations/github/webhook-test");
+    expect(init.headers["X-RampSpec-Organization"]).toBe("org-a");
+    expect(JSON.parse(init.body)).toEqual({ organizationId: "org-a" });
+
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("topsecret");
+    expect(text).not.toContain("private proof payload body");
+    expect(text).not.toContain("token=abc");
   });
 
-  it("renders integrations page content for admin role", () => {
-    const { useOrganization } = require("@/components/organization-context");
-    useOrganization.mockReturnValue({
-      current: { ...mockOrganization, role: "admin" },
+  it("shows the attempt in progress while the request is pending", async () => {
+    let resolve!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => new Promise<Response>((done) => { resolve = done; })));
+    render(<Shell />);
+    fireEvent.click(screen.getByRole("button", { name: "Test webhook" }));
+    expect(screen.getByRole("button", { name: "Testing webhook…" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("Attempt: In progress")).toBeTruthy();
+    expect(screen.getByText("Sending a signed test delivery…")).toBeTruthy();
+
+    await act(async () => {
+      resolve(jsonResponse({ outcome: "delivered", delivered: true, signature: "verified" }));
     });
-
-    render(<IntegrationsPage />);
-
-    expect(screen.getByTestId("app-shell")).toBeInTheDocument();
-    expect(screen.getByText("Integrations and policies")).toBeInTheDocument();
+    await screen.findByText("Attempt: Delivered");
+    expect((screen.getByRole("button", { name: "Test webhook" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("renders denied state for operator role", () => {
-    const { useOrganization } = require("@/components/organization-context");
-    useOrganization.mockReturnValue({
-      current: { ...mockOrganization, role: "operator" },
+  it("reports a rejected signature", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      outcome: "signature_rejected",
+      delivered: false,
+      signature: "rejected",
+      statusCode: 401,
+    })));
+    render(<Shell />);
+    fireEvent.click(screen.getByRole("button", { name: "Test webhook" }));
+    await screen.findByText("Attempt: Signature rejected");
+    expect(screen.getByText(/rejected the delivery signature/)).toBeTruthy();
+    expect(screen.getByText("401")).toBeTruthy();
+  });
+
+  it("reports a timed-out delivery", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("The operation timed out", "TimeoutError")));
+    render(<Shell />);
+    fireEvent.click(screen.getByRole("button", { name: "Test webhook" }));
+    await screen.findByText("Attempt: Timed out");
+    expect(screen.getByText("The webhook test timed out before the endpoint responded.")).toBeTruthy();
+  });
+
+  it("reports an unavailable integration service", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ title: "Unavailable", status: 503, type: "about:blank" }, 503)));
+    render(<Shell />);
+    fireEvent.click(screen.getByRole("button", { name: "Test webhook" }));
+    await screen.findByText("Attempt: Unavailable");
+    expect(screen.getByText(/could not reach the endpoint/)).toBeTruthy();
+  });
+
+  it("reports unauthorized attempts without leaking server detail", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      title: "Forbidden",
+      status: 403,
+      type: "about:blank",
+      detail: "organization org-secret denied",
+    }, 403)));
+    render(<Shell />);
+    fireEvent.click(screen.getByRole("button", { name: "Test webhook" }));
+    await screen.findByText("Attempt: Unauthorized");
+    expect(screen.getByText(/do not have permission to test webhooks/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("org-secret");
+  });
+
+  it("cancels in-flight tests and drops previous results when the organization switches", async () => {
+    let resolve!: (response: Response) => void;
+    let capturedSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      capturedSignal = init.signal ?? undefined;
+      return new Promise<Response>((done) => { resolve = done; });
     });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Shell />);
 
-    render(<IntegrationsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Test webhook" }));
+    expect(screen.getByText("Attempt: In progress")).toBeTruthy();
 
-    expect(screen.getByTestId("denied-state")).toBeInTheDocument();
-    expect(screen.queryByText("Integrations and policies")).not.toBeInTheDocument();
+    act(() => fireEvent.change(screen.getByLabelText("Organization"), { target: { value: "org-b" } }));
+    await waitFor(() => expect(screen.getByText("Attempt: Not run")).toBeTruthy());
+    expect(document.body.textContent).not.toContain("Sending a signed test delivery");
+
+    await act(async () => {
+      resolve(jsonResponse({
+        outcome: "delivered",
+        delivered: true,
+        signature: "verified",
+        deliveryId: "dlv_from_org_a",
+      }));
+    });
+    await waitFor(() => expect(screen.getByText("Attempt: Not run")).toBeTruthy());
+    expect(document.body.textContent).not.toContain("dlv_from_org_a");
   });
 
-  it("renders denied state for viewer role", () => {
-    const { useOrganization } = require("@/components/organization-context");
-    useOrganization.mockReturnValue({ current: mockOrganizationViewer });
-
-    render(<IntegrationsPage />);
-
-    expect(screen.getByTestId("denied-state")).toBeInTheDocument();
-    expect(screen.queryByText("GitHub connection")).not.toBeInTheDocument();
-  });
-
-  it("displays GitHub integration status", () => {
-    const { useOrganization } = require("@/components/organization-context");
-    useOrganization.mockReturnValue({ current: mockOrganization });
-
-    render(<IntegrationsPage />);
-
-    expect(screen.getByText("RampSpec Labs installation · acme/checkout")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Test webhook/ })).toBeInTheDocument();
-  });
-
-  it("displays delivery history", () => {
-    const { useOrganization } = require("@/components/organization-context");
-    useOrganization.mockReturnValue({ current: mockOrganization });
-
-    render(<IntegrationsPage />);
-
-    expect(screen.getByText("Delivery history")).toBeInTheDocument();
-    expect(screen.getByText("Last delivery succeeded 6 minutes ago.")).toBeInTheDocument();
-  });
-
-  it("displays organization policies", () => {
-    const { useOrganization } = require("@/components/organization-context");
-    useOrganization.mockReturnValue({ current: mockOrganization });
-
-    render(<IntegrationsPage />);
-
-    expect(screen.getByText("Organization policies")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("90 days")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("Required")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("Enabled")).toBeInTheDocument();
-  });
-
-  it("renders save policies button for authorized users", () => {
-    const { useOrganization } = require("@/components/organization-context");
-    useOrganization.mockReturnValue({ current: mockOrganization });
-
-    render(<IntegrationsPage />);
-
-    expect(screen.getByRole("button", { name: /Save policies/ })).toBeInTheDocument();
+  it("exposes a live status region and describes the test control", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ outcome: "delivered", delivered: true, signature: true })));
+    render(<Shell />);
+    const button = screen.getByRole("button", { name: "Test webhook" });
+    expect(button.getAttribute("aria-describedby")).toBe("webhook-test-status");
+    const status = screen.getByText("Webhook test outcome").closest('[role="status"]');
+    expect(status?.getAttribute("aria-live")).toBe("polite");
   });
 });

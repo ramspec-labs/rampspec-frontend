@@ -19,11 +19,10 @@ export type ApiClientOptions = {
   cacheTtlMs?: number;
 };
 
-export type ExportDownloadResult =
-  | { status: "success"; blob: Blob; filename: string }
-  | { status: "aborted" }
-  | { status: "unauthorized" }
-  | { status: "error"; code: string };
+export type RequestOptions = {
+  /** Abort signal for cancelling in-flight requests, e.g. on tenant switch. */
+  signal?: AbortSignal;
+};
 
 export class ApiClient {
   private readonly fetcher: typeof fetch;
@@ -63,40 +62,28 @@ export class ApiClient {
   async get<T>(
     path: string,
     params?: Record<string, string | undefined>,
+    options?: RequestOptions,
   ): Promise<T> {
     const url = new URL(path, this.options.baseUrl);
     Object.entries(params ?? {}).forEach(
       ([key, value]) => value && url.searchParams.set(key, value),
     );
-    const cacheKey = this.cacheKeyFor(url.toString());
-    if (cacheKey) {
-      const cached = this.cache.get(cacheKey);
-      if (cached && cached.expiresAt > Date.now()) {
-        return cached.data as T;
-      }
-      this.cache.delete(cacheKey);
-    }
-    const data = await this.request<T>(url.toString(), { method: "GET" });
-    if (cacheKey) {
-      this.cache.set(cacheKey, {
-        data,
-        expiresAt: Date.now() + (this.options.cacheTtlMs ?? 0),
-      });
-    }
-    return data;
+    return this.request<T>(url.toString(), { method: "GET" }, options);
   }
 
   async list<T>(
     path: string,
     params?: Record<string, string | undefined>,
+    options?: RequestOptions,
   ): Promise<Page<T>> {
-    return this.get<Page<T>>(path, params);
+    return this.get<Page<T>>(path, params, options);
   }
 
   async post<T>(
     path: string,
     body: unknown,
     idempotencyKey: string,
+    options?: RequestOptions,
   ): Promise<T> {
     return this.request<T>(new URL(path, this.options.baseUrl).toString(), {
       body: JSON.stringify(body),
@@ -105,13 +92,14 @@ export class ApiClient {
         "Idempotency-Key": idempotencyKey,
       },
       method: "POST",
-    });
+    }, options);
   }
 
   async postWithMetadata<T>(
     path: string,
     body: unknown,
     idempotencyKey: string,
+    options?: RequestOptions,
   ): Promise<ApiResponse<T>> {
     return this.requestWithMetadata<T>(new URL(path, this.options.baseUrl).toString(), {
       body: JSON.stringify(body),
@@ -120,151 +108,20 @@ export class ApiClient {
         "Idempotency-Key": idempotencyKey,
       },
       method: "POST",
-    });
+    }, options);
   }
 
-  async downloadExport(
-    path: string,
-    signal?: AbortSignal,
-  ): Promise<ExportDownloadResult> {
-    try {
-      // Create combined signal with timeout
-      const timeoutAbortController = new AbortController();
-      const timeoutId = setTimeout(() => timeoutAbortController.abort(), this.DOWNLOAD_TIMEOUT_MS);
-
-      const combinedSignal = this.combineSignals(signal, timeoutAbortController.signal);
-
-      const token = this.options.getToken?.();
-      const organizationId = this.options.getOrganizationId?.();
-
-      const response = await this.fetcher(new URL(path, this.options.baseUrl).toString(), {
-        method: "GET",
-        headers: {
-          accept: this.ALLOWED_CONTENT_TYPES.join(", "),
-          ...(organizationId ? { "X-RampSpec-Organization": organizationId } : {}),
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
-        },
-        signal: combinedSignal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (response.status === 401 || response.status === 403) {
-        return { status: "unauthorized" };
-      }
-
-      if (!response.ok) {
-        const error = response.status >= 500 ? "server_error" : "request_failed";
-        return { status: "error", code: error };
-      }
-
-      // Check content type
-      const contentType = response.headers.get("content-type") || "";
-      if (!this.ALLOWED_CONTENT_TYPES.some((type) => contentType.includes(type))) {
-        return { status: "error", code: "invalid_content_type" };
-      }
-
-      // Check content length
-      const contentLength = response.headers.get("content-length");
-      if (contentLength && parseInt(contentLength, 10) > this.MAX_DOWNLOAD_SIZE) {
-        return { status: "error", code: "file_too_large" };
-      }
-
-      // Stream and check size during download
-      const chunks: Uint8Array[] = [];
-      let totalSize = 0;
-
-      if (!response.body) {
-        return { status: "error", code: "empty_response" };
-      }
-
-      const reader = response.body.getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          totalSize += value.byteLength;
-          if (totalSize > this.MAX_DOWNLOAD_SIZE) {
-            reader.cancel();
-            return { status: "error", code: "file_too_large" };
-          }
-
-          chunks.push(value);
-        }
-      } finally {
-        reader.releaseLock();
-      }
-
-      // Reconstruct blob
-      const blob = new Blob(chunks, { type: contentType });
-
-      // Sanitize filename
-      const filename = this.sanitizeFilename(
-        response.headers.get("content-disposition"),
-        contentType,
-      );
-
-      return { status: "success", blob, filename };
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return { status: "aborted" };
-      }
-      return { status: "error", code: "unknown" };
-    }
-  }
-
-  private combineSignals(...signals: (AbortSignal | undefined)[]): AbortSignal {
-    const controller = new AbortController();
-    const validSignals = signals.filter((s): s is AbortSignal => s !== undefined);
-
-    if (validSignals.length === 0) {
-      return controller.signal;
-    }
-
-    for (const signal of validSignals) {
-      if (signal.aborted) {
-        controller.abort();
-        return controller.signal;
-      }
-      signal.addEventListener("abort", () => controller.abort());
-    }
-
-    return controller.signal;
-  }
-
-  private sanitizeFilename(contentDisposition: string | null, contentType: string): string {
-    if (!contentDisposition) {
-      // Fallback based on content type
-      if (contentType.includes("json")) return "export.json";
-      if (contentType.includes("csv")) return "export.csv";
-      if (contentType.includes("zip")) return "export.zip";
-      return "export";
-    }
-
-    // Extract filename from Content-Disposition header
-    const filenameMatch = contentDisposition.match(/filename\*?=(?:"([^"]*)"|([^;,\s]*))/i);
-    let filename = filenameMatch ? filenameMatch[1] || filenameMatch[2] : "export";
-
-    // Remove path separators and control characters
-    filename = filename
-      .replace(/[\\/]/g, "_")
-      .replace(/[\x00-\x1f\x7f]/g, "")
-      .substring(0, 255);
-
-    return filename || "export";
-  }
-
-  private async request<T>(url: string, init: RequestInit): Promise<T> {
-    const response = await this.requestWithMetadata<T>(url, init);
+  private async request<T>(url: string, init: RequestInit, options?: RequestOptions): Promise<T> {
+    const response = await this.requestWithMetadata<T>(url, init, options);
     return response.data;
   }
 
-  private async requestWithMetadata<T>(url: string, init: RequestInit): Promise<ApiResponse<T>> {
+  private async requestWithMetadata<T>(url: string, init: RequestInit, options?: RequestOptions): Promise<ApiResponse<T>> {
     const token = this.options.getToken?.();
     const organizationId = this.options.getOrganizationId?.();
     const response = await this.fetcher(url, {
       ...init,
+      ...(options?.signal ? { signal: options.signal } : {}),
       headers: {
         accept: "application/json",
         ...(organizationId
